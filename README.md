@@ -1,54 +1,60 @@
-# Telegram Planner Bot for Render
+# Telegram Planner Bot Render
 
-Русскоязычный Telegram-бот-планировщик задач на FastAPI и aiogram 3.x. Проект рассчитан на Render Web Service и работает только в webhook mode.
+Serious Russian-language personal discipline planner bot for Telegram. The app runs on Render Web Service with FastAPI, aiogram 3.x, webhook mode, SQLAlchemy storage, reminders, reports, and PNG charts.
 
-## Возможности
+Repository: `telegram-planner-bot-render`
 
-- Главное меню с inline-кнопками
-- Добавление задач через команду `/add` или кнопки
-- Выбор дедлайна кнопками: сегодня, завтра, на этой неделе, календарь, без дедлайна
-- Выбор времени кнопками от `08:00` до `23:00`
-- Активные задачи со статусами
-- Выполнение задачи с комментарием
-- Перенос задачи с причиной и новым дедлайном
-- Отмена задачи с подтверждением
-- Отчёты за сегодня, неделю и месяц
-- Проверка просроченных задач на каждом входящем взаимодействии
-- Cron-ready endpoint: `GET /cron/hourly-check?secret=...`
+## Features
 
-## Команды
+- One-window style main menu with inline buttons
+- Guided plan creation flow
+- Category, priority, duration, deadline, time, and reminder selection
+- Active task list with task actions
+- Completion flow with comment
+- Postpone flow with reason and new deadline
+- Cancel flow with confirmation
+- Due reminder checks
+- Overdue task checks
+- Hourly planning check via protected cron endpoint
+- Text reports for today, week, and month
+- PNG charts generated with matplotlib
+- PostgreSQL via `DATABASE_URL`
+- SQLite fallback for local development
+- Render-compatible webhook deployment
+
+## Commands
 
 ```text
 /start  - главное меню
 /help   - помощь
-/add    - добавить задачу
+/add    - создать план
 /list   - активные задачи
-/done   - отметить задачу выполненной, например /done 1
+/done   - отметить задачу выполненной
 /report - отчёт
 /clear  - очистить задачи
 ```
 
-Пользователь может работать почти полностью через кнопки.
-
-## Telegram BotFather
-
-1. Открой Telegram и найди `@BotFather`.
-2. Отправь `/newbot`.
-3. Выбери имя и username бота.
-4. Скопируй токен.
-5. Добавь токен в Render как `BOT_TOKEN`.
-
-Не добавляй реальный токен в код, README или GitHub.
+Most user actions are available through buttons.
 
 ## Environment Variables
 
-| Name | Example | Description |
+| Name | Required | Description |
 | --- | --- | --- |
-| `BOT_TOKEN` | `123456789:abc...` | Токен от BotFather |
-| `WEBHOOK_BASE_URL` | `https://telegram-planner-bot-render.onrender.com` | Публичный URL Render без `/` в конце |
-| `WEBHOOK_SECRET` | `long-random-secret` | Секрет для Telegram webhook и cron endpoint |
+| `BOT_TOKEN` | yes | Telegram bot token from BotFather |
+| `WEBHOOK_BASE_URL` | yes | Render public URL, for example `https://telegram-planner-bot-render.onrender.com` |
+| `WEBHOOK_SECRET` | yes | Random secret for Telegram webhook and cron endpoint |
+| `DATABASE_URL` | production | PostgreSQL URL. If missing, app uses `sqlite:///./data/dev.db` |
 
-Render сам задаёт `PORT`; вручную его добавлять не нужно.
+Never commit real secrets. Do not put `.env` into Git.
+
+## Database
+
+The app uses SQLAlchemy.
+
+- Production: PostgreSQL through `DATABASE_URL`
+- Local development fallback: SQLite at `data/dev.db`
+
+Render Free local filesystem is not persistent. SQLite is only for local testing. Production usage requires PostgreSQL or another persistent external database.
 
 ## Render Deployment
 
@@ -64,15 +70,9 @@ Start Command:
 uvicorn app.main:app --host 0.0.0.0 --port $PORT
 ```
 
-Шаги:
+Render automatically provides `PORT`.
 
-1. Подключи GitHub repository к Render.
-2. Создай Web Service.
-3. Укажи Build Command и Start Command выше.
-4. Добавь `BOT_TOKEN`, `WEBHOOK_BASE_URL`, `WEBHOOK_SECRET`.
-5. Deploy.
-
-На старте приложение автоматически выставляет Telegram webhook:
+On startup the app creates database tables and sets Telegram webhook to:
 
 ```text
 WEBHOOK_BASE_URL + "/webhook"
@@ -84,66 +84,81 @@ WEBHOOK_BASE_URL + "/webhook"
 curl https://telegram-planner-bot-render.onrender.com/health
 ```
 
-Ожидаемый ответ:
+Expected response:
 
 ```json
 {"status":"healthy"}
 ```
 
+Root endpoint:
+
+```json
+{"status":"ok","service":"telegram-planner-bot"}
+```
+
 ## Cron Endpoint
 
-Render Free может засыпать, поэтому бот не использует бесконечный polling loop. Для будущего cron можно вызывать:
+Render Free can sleep, so the bot does not rely only on an infinite background loop. Configure an external cron service to call:
 
 ```text
 GET /cron/hourly-check?secret=WEBHOOK_SECRET
 ```
 
-Ответ:
+Response:
 
 ```json
-{"status":"ok","checked":0,"notified":0}
+{
+  "status": "ok",
+  "checked_tasks": 0,
+  "sent_reminders": 0,
+  "sent_plan_checks": 0,
+  "overdue_tasks": 0
+}
 ```
 
-## Storage Warning
-
-Сейчас используется JSON storage:
-
-```text
-data/tasks.json
-data/user_states.json
-```
-
-Папка `data/` создаётся автоматически и исключена из Git.
-
-Важно: Render Free не предоставляет постоянный диск. JSON storage подходит только для тестирования. Для production нужно перейти на Postgres или другую внешнюю базу данных.
+The cron endpoint is protected by `WEBHOOK_SECRET`.
 
 ## Local Development
 
-Создай `.env` на основе `.env.example`:
+Create `.env` from `.env.example`:
 
 ```bash
-BOT_TOKEN=your-token-from-botfather
+BOT_TOKEN=your-token
 WEBHOOK_BASE_URL=https://your-public-url.example.com
-WEBHOOK_SECRET=your-random-secret
+WEBHOOK_SECRET=random-secret
+DATABASE_URL=sqlite:///./data/dev.db
 ```
 
-Установи зависимости:
+Install dependencies:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Запусти локально:
+Run:
 
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Для реального теста Telegram webhook локальный сервер должен быть доступен по публичному HTTPS URL, например через Cloudflare Tunnel или ngrok.
+For Telegram webhook testing locally, expose the server with HTTPS using Cloudflare Tunnel or ngrok and set `WEBHOOK_BASE_URL` to that public URL.
 
-## Future
+## Testing Checklist
 
-- Перенести storage на Postgres
-- Добавить настоящие scheduled jobs
-- Добавить роли, категории и приоритеты
-- Добавить экспорт отчётов
+- `/start` shows main menu
+- `/help` explains commands
+- `/add` starts full guided plan creation
+- `/list` shows active tasks
+- `/done 1` asks for completion comment
+- `/report` shows text report
+- Chart buttons send PNG charts when enough data exists
+- `/clear` clears user tasks
+- `/health` returns healthy JSON
+- `/cron/hourly-check?secret=...` returns cron summary
+
+## Notes
+
+- Webhook mode only. No polling.
+- No real tokens are stored in code.
+- Matplotlib charts are generated as temporary PNG files and removed after sending.
+- PostgreSQL is recommended for production.

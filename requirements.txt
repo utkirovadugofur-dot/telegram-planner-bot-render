@@ -2,3 +2,6 @@ fastapi
 uvicorn[standard]
 aiogram
 python-dotenv
+sqlalchemy
+psycopg[binary]
+matplotlib

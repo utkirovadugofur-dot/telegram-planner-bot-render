@@ -6,8 +6,9 @@ from fastapi.responses import JSONResponse
 
 from app.bot import create_bot, create_dispatcher
 from app.config import get_settings
-from app.handlers import storage
-from app.scheduler import check_overdue_tasks
+from app.db.database import get_session
+from app.db.migrations import run_migrations
+from app.services.scheduler_service import run_hourly_check
 
 
 settings = get_settings()
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI):
     if not settings.webhook_secret:
         raise RuntimeError("WEBHOOK_SECRET environment variable is required.")
 
+    run_migrations()
     bot = create_bot(settings.bot_token)
     dispatcher = create_dispatcher()
 
@@ -59,8 +61,12 @@ async def hourly_check(secret: str | None = None) -> JSONResponse:
     if bot is None:
         return JSONResponse({"status": "error", "detail": "bot is not ready"}, status_code=503)
 
-    result = await check_overdue_tasks(storage, bot)
-    return JSONResponse({"status": "ok", **result})
+    session = get_session()
+    try:
+        result = await run_hourly_check(session, bot)
+        return JSONResponse({"status": "ok", **result})
+    finally:
+        session.close()
 
 
 @app.post("/webhook")
