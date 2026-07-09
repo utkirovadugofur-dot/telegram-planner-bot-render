@@ -1,0 +1,5 @@
+ADD_WAITING_TEXT = "add_waiting_text"
+ADD_WAITING_DEADLINE = "add_waiting_deadline"
+COMPLETE_WAITING_COMMENT = "complete_waiting_comment"
+POSTPONE_WAITING_REASON = "postpone_waiting_reason"
+POSTPONE_WAITING_DEADLINE = "postpone_waiting_deadline"

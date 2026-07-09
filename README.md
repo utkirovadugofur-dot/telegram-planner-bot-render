@@ -1,56 +1,56 @@
 # Telegram Planner Bot for Render
 
-A minimal Telegram task-planner bot built with FastAPI, Uvicorn, and aiogram 3.x. It runs in webhook mode and is ready to deploy as a Render Web Service.
+Русскоязычный Telegram-бот-планировщик задач на FastAPI и aiogram 3.x. Проект рассчитан на Render Web Service и работает только в webhook mode.
 
-## Features
+## Возможности
 
-- FastAPI web service with `GET /`, `GET /health`, and `POST /webhook`
-- Telegram webhook mode only, no polling
-- `/start`, `/help`, `/add`, `/list`, and `/clear` commands
-- Simple JSON file storage at `data/tasks.json`
-- Tasks are separated by Telegram user ID
-- Environment-variable based configuration
+- Главное меню с inline-кнопками
+- Добавление задач через команду `/add` или кнопки
+- Выбор дедлайна кнопками: сегодня, завтра, на этой неделе, календарь, без дедлайна
+- Выбор времени кнопками от `08:00` до `23:00`
+- Активные задачи со статусами
+- Выполнение задачи с комментарием
+- Перенос задачи с причиной и новым дедлайном
+- Отмена задачи с подтверждением
+- Отчёты за сегодня, неделю и месяц
+- Проверка просроченных задач на каждом входящем взаимодействии
+- Cron-ready endpoint: `GET /cron/hourly-check?secret=...`
 
-## Create a Telegram Bot Token
+## Команды
 
-1. Open Telegram and search for `@BotFather`.
-2. Send `/newbot`.
-3. Follow the prompts to choose a bot name and username.
-4. Copy the token from BotFather.
-5. Use that token as the `BOT_TOKEN` environment variable.
-
-Never commit the real token to GitHub.
-
-## Local Development
-
-Create a local `.env` file based on `.env.example`:
-
-```bash
-BOT_TOKEN=your-token-from-botfather
-WEBHOOK_BASE_URL=https://your-public-url.example.com
-WEBHOOK_SECRET=your-random-secret
+```text
+/start  - главное меню
+/help   - помощь
+/add    - добавить задачу
+/list   - активные задачи
+/done   - отметить задачу выполненной, например /done 1
+/report - отчёт
+/clear  - очистить задачи
 ```
 
-Install dependencies:
+Пользователь может работать почти полностью через кнопки.
 
-```bash
-pip install -r requirements.txt
-```
+## Telegram BotFather
 
-Run locally:
+1. Открой Telegram и найди `@BotFather`.
+2. Отправь `/newbot`.
+3. Выбери имя и username бота.
+4. Скопируй токен.
+5. Добавь токен в Render как `BOT_TOKEN`.
 
-```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
+Не добавляй реальный токен в код, README или GitHub.
 
-For real Telegram webhook testing from your local machine, expose your local server with a tunnel such as Cloudflare Tunnel or ngrok and set `WEBHOOK_BASE_URL` to that public HTTPS URL.
+## Environment Variables
+
+| Name | Example | Description |
+| --- | --- | --- |
+| `BOT_TOKEN` | `123456789:abc...` | Токен от BotFather |
+| `WEBHOOK_BASE_URL` | `https://telegram-planner-bot-render.onrender.com` | Публичный URL Render без `/` в конце |
+| `WEBHOOK_SECRET` | `long-random-secret` | Секрет для Telegram webhook и cron endpoint |
+
+Render сам задаёт `PORT`; вручную его добавлять не нужно.
 
 ## Render Deployment
-
-1. Push this repository to GitHub.
-2. In Render, create a new **Web Service**.
-3. Connect the GitHub repository.
-4. Use these commands:
 
 Build Command:
 
@@ -64,51 +64,86 @@ Start Command:
 uvicorn app.main:app --host 0.0.0.0 --port $PORT
 ```
 
-5. Add the required environment variables in Render.
+Шаги:
 
-## Required Render Environment Variables
+1. Подключи GitHub repository к Render.
+2. Создай Web Service.
+3. Укажи Build Command и Start Command выше.
+4. Добавь `BOT_TOKEN`, `WEBHOOK_BASE_URL`, `WEBHOOK_SECRET`.
+5. Deploy.
 
-| Name | Example | Notes |
-| --- | --- | --- |
-| `BOT_TOKEN` | `123456789:abc...` | Token from BotFather |
-| `WEBHOOK_BASE_URL` | `https://telegram-planner-bot-render.onrender.com` | Your Render service URL, without trailing slash |
-| `WEBHOOK_SECRET` | `a-long-random-string` | Used to validate Telegram webhook requests |
-
-Render provides `PORT` automatically. Do not set it yourself.
-
-## Health Check
-
-After deploy, test:
-
-```bash
-curl https://telegram-planner-bot-render.onrender.com/health
-```
-
-Expected response:
-
-```json
-{"status":"healthy"}
-```
-
-## Test the Bot in Telegram
-
-Open your bot in Telegram and send:
-
-```text
-/start
-/add Finish report tomorrow 18:00
-/list
-/clear
-```
-
-The app sets the Telegram webhook automatically on startup using:
+На старте приложение автоматически выставляет Telegram webhook:
 
 ```text
 WEBHOOK_BASE_URL + "/webhook"
 ```
 
-## Notes
+## Health Check
 
-- This project intentionally uses JSON file storage for simple local testing.
-- Render Web Services may restart and lose local disk data unless persistent storage is configured.
-- No database dependencies are included yet.
+```bash
+curl https://telegram-planner-bot-render.onrender.com/health
+```
+
+Ожидаемый ответ:
+
+```json
+{"status":"healthy"}
+```
+
+## Cron Endpoint
+
+Render Free может засыпать, поэтому бот не использует бесконечный polling loop. Для будущего cron можно вызывать:
+
+```text
+GET /cron/hourly-check?secret=WEBHOOK_SECRET
+```
+
+Ответ:
+
+```json
+{"status":"ok","checked":0,"notified":0}
+```
+
+## Storage Warning
+
+Сейчас используется JSON storage:
+
+```text
+data/tasks.json
+data/user_states.json
+```
+
+Папка `data/` создаётся автоматически и исключена из Git.
+
+Важно: Render Free не предоставляет постоянный диск. JSON storage подходит только для тестирования. Для production нужно перейти на Postgres или другую внешнюю базу данных.
+
+## Local Development
+
+Создай `.env` на основе `.env.example`:
+
+```bash
+BOT_TOKEN=your-token-from-botfather
+WEBHOOK_BASE_URL=https://your-public-url.example.com
+WEBHOOK_SECRET=your-random-secret
+```
+
+Установи зависимости:
+
+```bash
+pip install -r requirements.txt
+```
+
+Запусти локально:
+
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Для реального теста Telegram webhook локальный сервер должен быть доступен по публичному HTTPS URL, например через Cloudflare Tunnel или ngrok.
+
+## Future
+
+- Перенести storage на Postgres
+- Добавить настоящие scheduled jobs
+- Добавить роли, категории и приоритеты
+- Добавить экспорт отчётов

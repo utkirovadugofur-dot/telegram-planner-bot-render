@@ -6,6 +6,8 @@ from fastapi.responses import JSONResponse
 
 from app.bot import create_bot, create_dispatcher
 from app.config import get_settings
+from app.handlers import storage
+from app.scheduler import check_overdue_tasks
 
 
 settings = get_settings()
@@ -48,6 +50,17 @@ async def root() -> dict[str, str]:
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "healthy"}
+
+
+@app.get("/cron/hourly-check")
+async def hourly_check(secret: str | None = None) -> JSONResponse:
+    if secret != settings.webhook_secret:
+        return JSONResponse({"status": "error", "detail": "forbidden"}, status_code=403)
+    if bot is None:
+        return JSONResponse({"status": "error", "detail": "bot is not ready"}, status_code=503)
+
+    result = await check_overdue_tasks(storage, bot)
+    return JSONResponse({"status": "ok", **result})
 
 
 @app.post("/webhook")
