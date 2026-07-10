@@ -72,9 +72,9 @@ async def create_plan(callback: CallbackQuery) -> None:
 async def ask_title(target: Message | CallbackQuery, service: TaskService, user) -> None:
     service.set_state(user, CREATE_TITLE, {})
     if isinstance(target, CallbackQuery):
-        await _show_callback_screen(target, service, user, "<b>📌 Напиши задачу</b>\n\nПример: Изучить статистику 25-50 стр")
+        await _show_callback_screen(target, service, user, "<b>📌 Напиши задачу</b>\n\nКупить BMW X7")
     else:
-        await safe_edit_or_answer(target, "<b>📌 Напиши задачу</b>\n\nПример: Изучить статистику 25-50 стр")
+        await safe_edit_or_answer(target, "<b>📌 Напиши задачу</b>\n\nКупить BMW X7")
 
 
 @router.callback_query(lambda c: c.data.startswith("create:category:"))
