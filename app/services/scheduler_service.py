@@ -25,8 +25,17 @@ async def run_hourly_check(session: Session, bot: Bot) -> dict[str, int]:
     checked_reminders, sent_reminders = await check_due_reminders(session, bot)
     checked_overdue, overdue_tasks = await check_overdue_tasks(session, bot)
     sent_plan_checks = 0
-    hour_key = now_local().strftime("%Y-%m-%d %H")
+    now = now_local()
 
+    if not 8 <= now.hour <= 22:
+        return {
+            "checked_tasks": checked_reminders + checked_overdue,
+            "sent_reminders": sent_reminders,
+            "sent_plan_checks": 0,
+            "overdue_tasks": overdue_tasks,
+        }
+
+    hour_key = now.strftime("%Y-%m-%d %H")
     for user in session.scalars(select(User)).all():
         exists = session.scalar(
             select(PlanCheckLog).where(
@@ -38,8 +47,7 @@ async def run_hourly_check(session: Session, bot: Bot) -> dict[str, int]:
             continue
         await bot.send_message(
             user.telegram_id,
-            "🕐 Проверка планов\n\n"
-            "Есть новые планы, которые нужно зафиксировать?",
+            "<b>🕐 Проверка планов</b>\n\nЕсть новые планы, которые нужно зафиксировать?",
             reply_markup=hourly_check_kb(),
         )
         session.add(PlanCheckLog(user_id=user.id, check_type=hour_key))

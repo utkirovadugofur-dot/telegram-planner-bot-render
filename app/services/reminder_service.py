@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from aiogram import Bot
-from sqlalchemy import and_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import ReminderLog, Task, TaskStatus, User
@@ -36,7 +36,7 @@ async def check_due_reminders(session: Session, bot: Bot, user_telegram_id: int 
 
         await bot.send_message(
             task.user.telegram_id,
-            "🔔 Напоминание\n\n"
+            "<b>🔔 Напоминание</b>\n\n"
             f"📌 {h(task.title)}\n"
             f"🔥 Приоритет: {task.priority.value}\n"
             f"📅 Дедлайн: {format_dt(task.deadline_at)}",
@@ -65,7 +65,7 @@ async def check_overdue_tasks(session: Session, bot: Bot, user_telegram_id: int 
         service.mark_missed(task)
         await bot.send_message(
             task.user.telegram_id,
-            "⏰ Время по задаче вышло\n\n"
+            "<b>⏰ Время по задаче вышло</b>\n\n"
             f"📌 {h(task.title)}\n"
             f"📅 Дедлайн был: {format_dt(task.deadline_at)}\n\n"
             "Ты закончил задачу?",

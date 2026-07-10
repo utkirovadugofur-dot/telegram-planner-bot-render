@@ -9,7 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.db.database import get_session
-from app.db.models import ReminderLog, Task, TaskHistory, TaskPriority, TaskStatus, User, UserState
+from app.db.models import PlanCheckLog, ReminderLog, Task, TaskHistory, TaskPriority, TaskStatus, User, UserState
 from app.utils.datetime_utils import now_local
 
 
@@ -121,6 +121,20 @@ class TaskService:
         self.session.refresh(task)
         return task
 
+    def remember_hourly_response(self, user: User, response: str) -> None:
+        hour_key = now_local().strftime("%Y-%m-%d %H")
+        row = self.session.scalar(
+            select(PlanCheckLog).where(
+                PlanCheckLog.user_id == user.id,
+                PlanCheckLog.check_type == hour_key,
+            )
+        )
+        if not row:
+            row = PlanCheckLog(user_id=user.id, check_type=hour_key)
+            self.session.add(row)
+        row.response = response
+        self.session.commit()
+
     def add_history(
         self,
         task_id: int,
@@ -146,10 +160,7 @@ class TaskService:
         row = self.session.get(UserState, user.id)
         if not row:
             return None
-        try:
-            payload = json.loads(row.payload)
-        except json.JSONDecodeError:
-            payload = {}
+        payload = self._decode_payload(row.payload)
         for key in ("deadline_at", "reminder_at"):
             if isinstance(payload.get(key), str):
                 try:
@@ -170,8 +181,39 @@ class TaskService:
     def clear_state(self, user: User) -> None:
         row = self.session.get(UserState, user.id)
         if row:
-            self.session.delete(row)
+            payload = self._decode_payload(row.payload)
+            active_payload = {
+                key: payload[key]
+                for key in ("active_chat_id", "active_message_id")
+                if key in payload
+            }
+            if active_payload:
+                row.state = "idle"
+                row.payload = json.dumps(active_payload, ensure_ascii=False)
+            else:
+                self.session.delete(row)
             self.session.commit()
+
+    def remember_active_message(self, user: User, chat_id: int | None, message_id: int | None) -> None:
+        if chat_id is None or message_id is None:
+            return
+        row = self.session.get(UserState, user.id)
+        if not row:
+            row = UserState(user_id=user.id, state="idle", payload="{}")
+            self.session.add(row)
+        payload = self._decode_payload(row.payload)
+        payload["active_chat_id"] = chat_id
+        payload["active_message_id"] = message_id
+        row.payload = json.dumps(payload, ensure_ascii=False, default=str)
+        self.session.commit()
+
+    @staticmethod
+    def _decode_payload(raw: str) -> dict[str, Any]:
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = {}
+        return payload if isinstance(payload, dict) else {}
 
     def clear_user_tasks(self, user: User) -> int:
         tasks = list(self.session.scalars(select(Task).where(Task.user_id == user.id)).all())

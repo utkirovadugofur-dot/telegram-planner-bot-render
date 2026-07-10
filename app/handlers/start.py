@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from aiogram import Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
@@ -5,31 +7,31 @@ from aiogram.types import CallbackQuery, Message
 from app.keyboards.main_menu import main_menu_kb, settings_kb
 from app.services.scheduler_service import run_interaction_checks
 from app.services.task_service import TaskService
+from app.utils.telegram import safe_edit_or_answer
 
 
 router = Router()
 
 MAIN_TEXT = (
-    "👋 Personal Discipline Planner Bot\n\n"
-    "Я помогаю планировать задачи, напоминаю о дедлайнах, каждый час спрашиваю новые планы, "
-    "проверяю выполнение и в конце дня показываю отчёт с диаграммой.\n\n"
-    "Выбери действие:"
+    "<b>🏠 Personal Discipline Planner</b>\n\n"
+    "Здесь можно создавать планы, держать дедлайны, получать напоминания и смотреть отчёты.\n"
+    "Выбери действие ниже."
 )
 
 HELP_TEXT = (
-    "Команды:\n"
-    "/start — главное меню\n"
+    "<b>Команды</b>\n\n"
+    "/start — открыть главное меню\n"
     "/add — создать план\n"
     "/list — активные задачи\n"
-    "/done — отметить задачу выполненной\n"
     "/report — отчёт\n"
-    "/clear — очистить задачи\n\n"
-    "Основной сценарий работает через кнопки: создай план, выбери категорию, приоритет, время, дедлайн и напоминание."
+    "/help — помощь"
 )
 
 
-async def send_main_menu(target) -> None:
-    await target.answer(MAIN_TEXT, reply_markup=main_menu_kb())
+async def send_main_menu(target, service: TaskService | None = None, user=None) -> None:
+    sent = await safe_edit_or_answer(target, MAIN_TEXT, reply_markup=main_menu_kb())
+    if service and user and sent:
+        service.remember_active_message(user, sent.chat.id, sent.message_id)
 
 
 @router.message(Command("start"))
@@ -38,26 +40,32 @@ async def start_cmd(message: Message) -> None:
     try:
         user = service.ensure_user(message.from_user)
         await run_interaction_checks(service.session, message.bot, user.telegram_id)
-        await send_main_menu(message)
+        await send_main_menu(message, service, user)
     finally:
         service.close()
 
 
 @router.message(Command("help"))
 async def help_cmd(message: Message) -> None:
-    await message.answer(HELP_TEXT, reply_markup=main_menu_kb())
+    await safe_edit_or_answer(message, HELP_TEXT, reply_markup=main_menu_kb())
 
 
 @router.callback_query(lambda c: c.data == "menu:home")
 async def home_callback(callback: CallbackQuery) -> None:
-    await send_main_menu(callback.message)
-    await callback.answer()
+    service = TaskService()
+    try:
+        user = service.ensure_user(callback.from_user)
+        await send_main_menu(callback, service, user)
+        await callback.answer()
+    finally:
+        service.close()
 
 
 @router.callback_query(lambda c: c.data == "menu:settings")
 async def settings_callback(callback: CallbackQuery) -> None:
-    await callback.message.answer(
-        "⚙️ Настройки\n\nТекущий часовой пояс: Asia/Tashkent",
+    await safe_edit_or_answer(
+        callback,
+        "<b>⚙️ Настройки</b>\n\nТекущий часовой пояс: Asia/Tashkent",
         reply_markup=settings_kb(),
     )
     await callback.answer()
@@ -65,7 +73,8 @@ async def settings_callback(callback: CallbackQuery) -> None:
 
 @router.callback_query(lambda c: c.data in {"settings:timezone", "settings:reminders"})
 async def settings_info(callback: CallbackQuery) -> None:
-    await callback.message.answer(
+    await safe_edit_or_answer(
+        callback,
         "Пока настройки фиксированные.\n"
         "Часовой пояс: Asia/Tashkent\n"
         "Напоминания задаются отдельно для каждого плана.",
@@ -76,5 +85,11 @@ async def settings_info(callback: CallbackQuery) -> None:
 
 @router.callback_query(lambda c: c.data == "hourly:ok")
 async def hourly_ok(callback: CallbackQuery) -> None:
-    await callback.message.answer("Отлично. Держим планы под контролем.", reply_markup=main_menu_kb())
-    await callback.answer()
+    service = TaskService()
+    try:
+        user = service.ensure_user(callback.from_user)
+        service.remember_hourly_response(user, "ok")
+        await safe_edit_or_answer(callback, "✅ Отлично. Держим планы под контролем.", reply_markup=main_menu_kb())
+        await callback.answer()
+    finally:
+        service.close()

@@ -24,14 +24,14 @@ def generate_chart(session: Session, user_id: int, chart_type: str) -> Path | No
 
     if chart_type == "status":
         data = Counter(task.status.value for task in tasks)
-        title = "Распределение по статусам"
+        title = "Задачи по статусам"
     elif chart_type == "category":
         data = Counter(task.category for task in tasks)
-        title = "Распределение по категориям"
+        title = "Задачи по категориям"
     elif chart_type == "priority":
         data = Counter(task.priority.value for task in tasks)
-        title = "Распределение по приоритетам"
-    else:
+        title = "Задачи по приоритетам"
+    elif chart_type == "daily":
         days = [today_local() - timedelta(days=offset) for offset in range(6, -1, -1)]
         data = {
             day.strftime("%d.%m"): sum(
@@ -41,7 +41,9 @@ def generate_chart(session: Session, user_id: int, chart_type: str) -> Path | No
             )
             for day in days
         }
-        title = "Выполнено за 7 дней"
+        title = "Выполнено за последние 7 дней"
+    else:
+        return None
 
     if not data or sum(data.values()) == 0:
         return None

@@ -10,10 +10,6 @@ router = Router()
 @router.message()
 async def fallback(message: Message) -> None:
     await message.answer(
-        "Я пока не понял действие.\n\n"
-        "Выбери кнопку ниже или используй:\n"
-        "/add — создать план\n"
-        "/list — активные задачи\n"
-        "/report — отчёт",
+        "Я пока не понял действие.\n\nВыбери кнопку ниже или используй /add, /list, /report.",
         reply_markup=main_menu_kb(),
     )

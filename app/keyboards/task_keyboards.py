@@ -41,7 +41,6 @@ def deadline_date_kb(prefix: str = "create") -> InlineKeyboardMarkup:
             ],
             [InlineKeyboardButton(text="На этой неделе", callback_data=f"{prefix}:deadline:week")],
             [InlineKeyboardButton(text="Выбрать дату", callback_data=f"{prefix}:deadline:calendar")],
-            [InlineKeyboardButton(text="Без дедлайна", callback_data=f"{prefix}:deadline:none")],
         ]
     )
 
@@ -56,7 +55,6 @@ def deadline_time_kb(selected_date: str, prefix: str = "create") -> InlineKeyboa
             row = []
     if row:
         rows.append(row)
-    rows.append([InlineKeyboardButton(text="Без времени", callback_data=f"{prefix}:time:{selected_date}:none")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -78,6 +76,20 @@ def task_actions_kb(task_id: int) -> InlineKeyboardMarkup:
             ],
         ]
     )
+
+
+def task_list_actions_kb(tasks) -> InlineKeyboardMarkup:
+    rows = []
+    for task in tasks[:10]:
+        rows.append(
+            [
+                InlineKeyboardButton(text=f"✅ {task.id}", callback_data=f"task:done:{task.id}"),
+                InlineKeyboardButton(text=f"🔁 {task.id}", callback_data=f"task:postpone:{task.id}"),
+                InlineKeyboardButton(text=f"❌ {task.id}", callback_data=f"task:cancel:{task.id}"),
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="menu:home")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def cancel_confirm_kb(task_id: int) -> InlineKeyboardMarkup:

@@ -27,4 +27,5 @@ def get_settings() -> Settings:
         webhook_base_url=os.getenv("WEBHOOK_BASE_URL", ""),
         webhook_secret=os.getenv("WEBHOOK_SECRET", ""),
         database_url=os.getenv("DATABASE_URL", "sqlite:///./data/dev.db"),
+        timezone=os.getenv("TIMEZONE", "Asia/Tashkent"),
     )
