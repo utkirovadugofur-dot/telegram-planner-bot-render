@@ -27,6 +27,10 @@ def _is_ignored_error(error: TelegramBadRequest) -> bool:
     return any(fragment in text for fragment in IGNORED_TELEGRAM_ERRORS)
 
 
+def _is_callback_like(value) -> bool:
+    return isinstance(value, CallbackQuery) or (hasattr(value, "message") and hasattr(value, "from_user"))
+
+
 async def _safe_callback_answer(callback: CallbackQuery, text: str | None = None, show_alert: bool = False) -> None:
     try:
         await callback.answer(text, show_alert=show_alert)
@@ -36,7 +40,7 @@ async def _safe_callback_answer(callback: CallbackQuery, text: str | None = None
 
 
 async def safe_edit_or_answer(message_or_callback, text: str, reply_markup=None):
-    if isinstance(message_or_callback, CallbackQuery):
+    if _is_callback_like(message_or_callback):
         try:
             if message_or_callback.message:
                 return await message_or_callback.message.edit_text(text, reply_markup=reply_markup)
@@ -98,11 +102,12 @@ async def render_window(
     stale_reply_markup=None,
 ) -> WindowResult:
     bot = target.bot
-    source_message = target.message if isinstance(target, CallbackQuery) else target
+    is_callback = _is_callback_like(target)
+    source_message = target.message if is_callback else target
     source_chat_id = source_message.chat.id if source_message else user.telegram_id
     source_message_id = source_message.message_id if source_message else None
 
-    if isinstance(target, CallbackQuery):
+    if is_callback:
         is_stale = (
             user.active_menu_message_id is not None
             and source_message_id is not None
@@ -110,7 +115,7 @@ async def render_window(
         )
         if is_stale:
             await _disable_markup(bot, source_chat_id, source_message_id)
-            await _safe_callback_answer(target, "Это меню уже неактуально. Используй последнее окно управления.", show_alert=True)
+            await _safe_callback_answer(target, "Это старое меню. Используй последнее окно управления.", show_alert=True)
             if stale_text is not None:
                 result = await render_window_to_user(
                     bot,
@@ -134,7 +139,7 @@ async def render_window(
 
     active_chat_id = user.active_menu_chat_id
     active_message_id = user.active_menu_message_id
-    if isinstance(target, CallbackQuery) and not active_message_id and source_message is not None and not force_new:
+    if is_callback and not active_message_id and source_message is not None and not force_new:
         try:
             edited = await source_message.edit_text(text, reply_markup=reply_markup)
             service.remember_active_menu(user, edited.chat.id, edited.message_id)

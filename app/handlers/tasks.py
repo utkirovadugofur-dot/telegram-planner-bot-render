@@ -51,7 +51,7 @@ async def add_cmd(message: Message, command: CommandObject) -> None:
         title = (command.args or "").strip()
         if title:
             service.set_state(user, "create_category", {"title": title})
-            await message.answer("🧩 Выбери категорию:", reply_markup=category_kb())
+            await render_window(message, service, user, "🧩 Выбери категорию:", reply_markup=category_kb())
         else:
             await ask_title(message, service, user)
     finally:
@@ -74,7 +74,7 @@ async def ask_title(target: Message | CallbackQuery, service: TaskService, user)
     if isinstance(target, CallbackQuery):
         await _show_callback_screen(target, service, user, "<b>📌 Напиши задачу</b>\n\nКупить BMW X7")
     else:
-        await safe_edit_or_answer(target, "<b>📌 Напиши задачу</b>\n\nКупить BMW X7")
+        await render_window(target, service, user, "<b>📌 Напиши задачу</b>\n\nКупить BMW X7")
 
 
 @router.callback_query(lambda c: c.data.startswith("create:category:"))
@@ -308,8 +308,8 @@ async def send_active_tasks(target: Message | CallbackQuery, service: TaskServic
     if not tasks:
         if isinstance(target, CallbackQuery):
             return await _show_callback_screen(target, service, user, "📋 Активных задач нет.", reply_markup=main_menu_kb())
-        else:
-            await safe_edit_or_answer(target, "📋 Активных задач нет.", reply_markup=main_menu_kb())
+    else:
+        await render_window(target, service, user, "📋 Активных задач нет.", reply_markup=main_menu_kb())
         return True
     lines = ["<b>📋 Активные задачи</b>", ""]
     for index, task in enumerate(tasks[:10], 1):
@@ -323,7 +323,7 @@ async def send_active_tasks(target: Message | CallbackQuery, service: TaskServic
     if isinstance(target, CallbackQuery):
         return await _show_callback_screen(target, service, user, "\n".join(lines), reply_markup=task_list_actions_kb(tasks))
     else:
-        await safe_edit_or_answer(target, "\n".join(lines), reply_markup=task_list_actions_kb(tasks))
+        await render_window(target, service, user, "\n".join(lines), reply_markup=task_list_actions_kb(tasks))
     return True
 
 

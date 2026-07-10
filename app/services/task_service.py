@@ -144,6 +144,8 @@ class TaskService:
     def remember_active_menu(self, user: User, chat_id: int | None, message_id: int | None) -> None:
         if chat_id is None or message_id is None:
             return
+        if user.active_menu_chat_id != chat_id or user.active_menu_message_id != message_id:
+            user.active_window_version = (user.active_window_version or 0) + 1
         user.active_menu_chat_id = chat_id
         user.active_menu_message_id = message_id
         self.session.commit()
@@ -151,6 +153,7 @@ class TaskService:
     def clear_active_menu(self, user: User) -> None:
         user.active_menu_chat_id = None
         user.active_menu_message_id = None
+        user.active_window_version = (user.active_window_version or 0) + 1
         self.session.commit()
 
     def remember_temporary_media(self, user: User, message_id: int | None) -> None:

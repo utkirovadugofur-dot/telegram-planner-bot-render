@@ -16,7 +16,7 @@ from app.services.report_service import generate_text_report
 from app.services.scheduler_service import run_hourly_check
 from app.services.task_service import TaskService
 from app.utils.datetime_utils import now_local
-from app.utils.telegram import render_window_to_user
+from app.utils.telegram import render_window, render_window_to_user
 
 
 class FakeBot:
@@ -48,6 +48,31 @@ class FakeBot:
     async def delete_message(self, chat_id, message_id):
         self.deleted.append((chat_id, message_id))
         return True
+
+
+class FakeMessage:
+    def __init__(self, bot: FakeBot, chat_id: int, message_id: int) -> None:
+        self.bot = bot
+        self.chat = SimpleNamespace(id=chat_id)
+        self.message_id = message_id
+
+    async def edit_text(self, text, reply_markup=None):
+        self.bot.edits.append((self.chat.id, self.message_id, text))
+        return self
+
+    async def answer(self, text, reply_markup=None):
+        return await self.bot.send_message(self.chat.id, text, reply_markup=reply_markup)
+
+
+class FakeCallback:
+    def __init__(self, bot: FakeBot, message_id: int, user_id: int = 123, chat_id: int = 123) -> None:
+        self.bot = bot
+        self.message = FakeMessage(bot, chat_id, message_id)
+        self.from_user = SimpleNamespace(id=user_id)
+        self.answers: list[tuple[str | None, bool]] = []
+
+    async def answer(self, text=None, show_alert=False):
+        self.answers.append((text, show_alert))
 
 
 class PlannerStabilityTests(unittest.TestCase):
@@ -152,6 +177,30 @@ class PlannerStabilityTests(unittest.TestCase):
         bot = FakeBot()
         asyncio.run(render_window_to_user(bot, service, user, "Menu"))
         self.assertIsNotNone(user.active_menu_message_id)
+
+    def test_callback_steps_edit_same_window_without_new_messages(self):
+        session = self.Session()
+        service = TaskService(session)
+        user = self.user(session)
+        service.remember_active_menu(user, 123, 10)
+        bot = FakeBot()
+        callback = FakeCallback(bot, message_id=10)
+        asyncio.run(render_window(callback, service, user, "Step 1"))
+        asyncio.run(render_window(callback, service, user, "Step 2"))
+        self.assertEqual(bot.sent_messages, [])
+        self.assertEqual([edit[2] for edit in bot.edits], ["Step 1", "Step 2"])
+
+    def test_old_callback_ignored_and_buttons_disabled(self):
+        session = self.Session()
+        service = TaskService(session)
+        user = self.user(session)
+        service.remember_active_menu(user, 123, 10)
+        bot = FakeBot()
+        callback = FakeCallback(bot, message_id=9)
+        result = asyncio.run(render_window(callback, service, user, "Should not run"))
+        self.assertTrue(result.stale)
+        self.assertIn((123, 9), bot.disabled)
+        self.assertEqual(callback.answers[0][0], "Это старое меню. Используй последнее окно управления.")
 
 
 if __name__ == "__main__":

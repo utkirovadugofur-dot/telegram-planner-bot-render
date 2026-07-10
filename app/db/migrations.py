@@ -9,6 +9,7 @@ def ensure_user_window_columns() -> None:
     wanted = {
         "active_menu_chat_id": "BIGINT",
         "active_menu_message_id": "INTEGER",
+        "active_window_version": "INTEGER DEFAULT 0",
         "temporary_media_message_id": "INTEGER",
     }
     with engine.begin() as connection:

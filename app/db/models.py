@@ -37,6 +37,7 @@ class User(Base):
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Tashkent")
     active_menu_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     active_menu_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active_window_version: Mapped[int] = mapped_column(Integer, default=0)
     temporary_media_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
