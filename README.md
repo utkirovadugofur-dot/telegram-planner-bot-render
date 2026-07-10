@@ -162,3 +162,11 @@ For Telegram webhook testing locally, expose the server with HTTPS using Cloudfl
 - No real tokens are stored in code.
 - Matplotlib charts are generated as temporary PNG files and removed after sending.
 - PostgreSQL is recommended for production.
+
+## Cloudflare Workers Version
+
+A separate Cloudflare Workers implementation lives in `cloudflare-worker/`.
+It uses TypeScript, Telegram webhook mode, Cloudflare D1, and Cron Triggers.
+The Render/FastAPI version in `app/` remains unchanged.
+
+See `cloudflare-worker/README.md` for deployment steps.

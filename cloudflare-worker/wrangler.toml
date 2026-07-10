@@ -1,0 +1,11 @@
+name = "plannerfor-oktam-worker"
+main = "src/index.ts"
+compatibility_date = "2026-07-10"
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "plannerfor_oktam_db"
+database_id = "PUT_D1_DATABASE_ID_HERE"
