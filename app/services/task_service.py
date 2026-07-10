@@ -78,6 +78,8 @@ class TaskService:
         return self.session.scalar(select(Task).where(Task.id == task_id, Task.user_id == user.id))
 
     def complete_task(self, task: Task, comment: str) -> Task:
+        if task.status == TaskStatus.completed:
+            return task
         task.status = TaskStatus.completed
         task.completed_at = now_local()
         task.completion_comment = comment
@@ -95,6 +97,8 @@ class TaskService:
         return task
 
     def postpone_task(self, task: Task, reason: str, deadline_at: datetime | None, reminder_at: datetime | None) -> Task:
+        if task.status == TaskStatus.cancelled:
+            return task
         old_deadline = str(task.deadline_at)
         task.status = TaskStatus.active
         task.fail_reason = reason
@@ -114,6 +118,8 @@ class TaskService:
         return task
 
     def cancel_task(self, task: Task) -> Task:
+        if task.status == TaskStatus.cancelled:
+            return task
         old = task.status.value
         task.status = TaskStatus.cancelled
         self.add_history(task.id, "cancelled", old_value=old, new_value="cancelled", commit=False)
@@ -133,6 +139,22 @@ class TaskService:
             row = PlanCheckLog(user_id=user.id, check_type=hour_key)
             self.session.add(row)
         row.response = response
+        self.session.commit()
+
+    def remember_active_menu(self, user: User, chat_id: int | None, message_id: int | None) -> None:
+        if chat_id is None or message_id is None:
+            return
+        user.active_menu_chat_id = chat_id
+        user.active_menu_message_id = message_id
+        self.session.commit()
+
+    def clear_active_menu(self, user: User) -> None:
+        user.active_menu_chat_id = None
+        user.active_menu_message_id = None
+        self.session.commit()
+
+    def remember_temporary_media(self, user: User, message_id: int | None) -> None:
+        user.temporary_media_message_id = message_id
         self.session.commit()
 
     def add_history(
@@ -195,6 +217,7 @@ class TaskService:
             self.session.commit()
 
     def remember_active_message(self, user: User, chat_id: int | None, message_id: int | None) -> None:
+        self.remember_active_menu(user, chat_id, message_id)
         if chat_id is None or message_id is None:
             return
         row = self.session.get(UserState, user.id)

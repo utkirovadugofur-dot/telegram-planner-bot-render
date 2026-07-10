@@ -21,10 +21,25 @@ from app.states import COMPLETE_COMMENT, CREATE_DURATION_MANUAL, CREATE_TITLE, P
 from app.utils.constants import CATEGORIES, DURATIONS
 from app.utils.datetime_utils import combine_deadline, format_dt, human_dt, now_local, reminder_time
 from app.utils.formatting import h, minutes_label, parse_minutes
-from app.utils.telegram import safe_edit_or_answer
+from app.utils.telegram import render_window, safe_edit_or_answer
 
 
 router = Router()
+
+
+async def _show_callback_screen(callback: CallbackQuery, service: TaskService, user, text: str, reply_markup=None) -> bool:
+    from app.handlers.start import MAIN_TEXT
+
+    result = await render_window(
+        callback,
+        service,
+        user,
+        text,
+        reply_markup=reply_markup,
+        stale_text=MAIN_TEXT,
+        stale_reply_markup=main_menu_kb(),
+    )
+    return not result.stale
 
 
 @router.message(Command("add"))
@@ -56,10 +71,10 @@ async def create_plan(callback: CallbackQuery) -> None:
 
 async def ask_title(target: Message | CallbackQuery, service: TaskService, user) -> None:
     service.set_state(user, CREATE_TITLE, {})
-    await safe_edit_or_answer(
-        target,
-        "<b>📌 Напиши задачу</b>\n\nПример: Изучить статистику 25-50 стр",
-    )
+    if isinstance(target, CallbackQuery):
+        await _show_callback_screen(target, service, user, "<b>📌 Напиши задачу</b>\n\nПример: Изучить статистику 25-50 стр")
+    else:
+        await safe_edit_or_answer(target, "<b>📌 Напиши задачу</b>\n\nПример: Изучить статистику 25-50 стр")
 
 
 @router.callback_query(lambda c: c.data.startswith("create:category:"))
@@ -70,8 +85,9 @@ async def choose_category(callback: CallbackQuery) -> None:
         state = service.get_state(user)
         payload = state[1] if state else {}
         payload["category"] = callback.data.rsplit(":", 1)[1]
+        if not await _show_callback_screen(callback, service, user, "🔥 Выбери приоритет:", reply_markup=priority_kb()):
+            return
         service.set_state(user, "create_priority", payload)
-        await safe_edit_or_answer(callback, "🔥 Выбери приоритет:", reply_markup=priority_kb())
         await callback.answer()
     finally:
         service.close()
@@ -85,8 +101,9 @@ async def choose_priority(callback: CallbackQuery) -> None:
         state = service.get_state(user)
         payload = state[1] if state else {}
         payload["priority"] = callback.data.rsplit(":", 1)[1]
+        if not await _show_callback_screen(callback, service, user, "⏳ Сколько времени нужно на выполнение?", reply_markup=duration_kb()):
+            return
         service.set_state(user, "create_duration", payload)
-        await safe_edit_or_answer(callback, "⏳ Сколько времени нужно на выполнение?", reply_markup=duration_kb())
         await callback.answer()
     finally:
         service.close()
@@ -101,13 +118,15 @@ async def choose_duration(callback: CallbackQuery) -> None:
         payload = state[1] if state else {}
         key = callback.data.rsplit(":", 1)[1]
         if key == "manual":
+            if not await _show_callback_screen(callback, service, user, "Напиши длительность вручную. Например: 1 час 30 мин"):
+                return
             service.set_state(user, CREATE_DURATION_MANUAL, payload)
-            await safe_edit_or_answer(callback, "Напиши длительность вручную. Например: 1 час 30 мин")
             await callback.answer()
             return
         payload["estimated_minutes"] = DURATIONS[key][1]
+        if not await _show_callback_screen(callback, service, user, "📅 Выбери дедлайн:", reply_markup=deadline_date_kb("create")):
+            return
         service.set_state(user, "create_deadline", payload)
-        await safe_edit_or_answer(callback, "📅 Выбери дедлайн:", reply_markup=deadline_date_kb("create"))
         await callback.answer()
     finally:
         service.close()
@@ -122,14 +141,16 @@ async def choose_deadline(callback: CallbackQuery) -> None:
         payload = state[1] if state else {}
         kind = callback.data.rsplit(":", 1)[1]
         if kind == "calendar":
-            await safe_edit_or_answer(callback, "📅 Выбери дату:", reply_markup=calendar_kb(prefix="create"))
+            if not await _show_callback_screen(callback, service, user, "📅 Выбери дату:", reply_markup=calendar_kb(prefix="create")):
+                return
         else:
             from app.utils.datetime_utils import relative_deadline
 
             selected = relative_deadline(kind).isoformat()
             payload["deadline_date"] = selected
+            if not await _show_callback_screen(callback, service, user, "⏰ Выбери время дедлайна:", reply_markup=deadline_time_kb(selected, "create")):
+                return
             service.set_state(user, "create_time", payload)
-            await safe_edit_or_answer(callback, "⏰ Выбери время дедлайна:", reply_markup=deadline_time_kb(selected, "create"))
         await callback.answer()
     finally:
         service.close()
@@ -137,9 +158,14 @@ async def choose_deadline(callback: CallbackQuery) -> None:
 
 @router.callback_query(lambda c: c.data.startswith("create:cal:"))
 async def change_calendar(callback: CallbackQuery) -> None:
-    _, _, year, month = callback.data.split(":", 3)
-    await callback.message.edit_reply_markup(reply_markup=calendar_kb(int(year), int(month), "create"))
-    await callback.answer()
+    service = TaskService()
+    try:
+        user = service.ensure_user(callback.from_user)
+        _, _, year, month = callback.data.split(":", 3)
+        if await _show_callback_screen(callback, service, user, "📅 Выбери дату:", reply_markup=calendar_kb(int(year), int(month), "create")):
+            await callback.answer()
+    finally:
+        service.close()
 
 
 @router.callback_query(lambda c: c.data.startswith("create:day:"))
@@ -151,8 +177,9 @@ async def choose_calendar_day(callback: CallbackQuery) -> None:
         payload = state[1] if state else {}
         selected = callback.data.rsplit(":", 1)[1]
         payload["deadline_date"] = selected
+        if not await _show_callback_screen(callback, service, user, "⏰ Выбери время дедлайна:", reply_markup=deadline_time_kb(selected, "create")):
+            return
         service.set_state(user, "create_time", payload)
-        await safe_edit_or_answer(callback, "⏰ Выбери время дедлайна:", reply_markup=deadline_time_kb(selected, "create"))
         await callback.answer()
     finally:
         service.close()
@@ -167,8 +194,9 @@ async def choose_time(callback: CallbackQuery) -> None:
         payload = state[1] if state else {}
         _, _, raw_date, raw_time = callback.data.split(":", 3)
         payload["deadline_at"] = combine_deadline(raw_date, raw_time)
+        if not await _show_callback_screen(callback, service, user, "🔔 Когда напомнить?", reply_markup=reminder_kb("create")):
+            return
         service.set_state(user, "create_reminder", payload)
-        await safe_edit_or_answer(callback, "🔔 Когда напомнить?", reply_markup=reminder_kb("create"))
         await callback.answer()
     finally:
         service.close()
@@ -186,10 +214,14 @@ async def choose_reminder(callback: CallbackQuery) -> None:
         if payload["reminder_at"] and payload["reminder_at"] <= now_local():
             await callback.answer("Это напоминание уже в прошлом. Выбери другой вариант.", show_alert=True)
             return
+        if not await _show_callback_screen(callback, service, user, "Сохраняю план..."):
+            return
         task = service.create_task(user, payload)
         service.clear_state(user)
-        await safe_edit_or_answer(
+        await render_window(
             callback,
+            service,
+            user,
             "<b>✅ План создан</b>\n\n"
             f"📌 Задача: {h(task.title)}\n"
             f"🧩 Категория: {CATEGORIES.get(task.category, task.category)}\n"
@@ -221,8 +253,8 @@ async def active_tasks(callback: CallbackQuery) -> None:
     try:
         user = service.ensure_user(callback.from_user)
         await run_interaction_checks(service.session, callback.bot, user.telegram_id)
-        await send_active_tasks(callback, service, user)
-        await callback.answer()
+        if await send_active_tasks(callback, service, user):
+            await callback.answer()
     finally:
         service.close()
 
@@ -234,12 +266,13 @@ async def deadlines(callback: CallbackQuery) -> None:
         user = service.ensure_user(callback.from_user)
         tasks = service.upcoming_tasks(user)
         if not tasks:
-            await safe_edit_or_answer(callback, "⏰ Ближайших дедлайнов нет.", reply_markup=main_menu_kb())
+            ok = await _show_callback_screen(callback, service, user, "⏰ Ближайших дедлайнов нет.", reply_markup=main_menu_kb())
         else:
             lines = ["<b>⏰ Ближайшие дедлайны</b>", ""]
             lines.extend(f"{i}. {h(task.title)} — {human_dt(task.deadline_at)}" for i, task in enumerate(tasks, 1))
-            await safe_edit_or_answer(callback, "\n".join(lines), reply_markup=main_menu_kb())
-        await callback.answer()
+            ok = await _show_callback_screen(callback, service, user, "\n".join(lines), reply_markup=main_menu_kb())
+        if ok:
+            await callback.answer()
     finally:
         service.close()
 
@@ -270,11 +303,14 @@ async def done_cmd(message: Message, command: CommandObject) -> None:
         service.close()
 
 
-async def send_active_tasks(target: Message | CallbackQuery, service: TaskService, user) -> None:
+async def send_active_tasks(target: Message | CallbackQuery, service: TaskService, user) -> bool:
     tasks = service.active_tasks(user)
     if not tasks:
-        await safe_edit_or_answer(target, "📋 Активных задач нет.", reply_markup=main_menu_kb())
-        return
+        if isinstance(target, CallbackQuery):
+            return await _show_callback_screen(target, service, user, "📋 Активных задач нет.", reply_markup=main_menu_kb())
+        else:
+            await safe_edit_or_answer(target, "📋 Активных задач нет.", reply_markup=main_menu_kb())
+        return True
     lines = ["<b>📋 Активные задачи</b>", ""]
     for index, task in enumerate(tasks[:10], 1):
         lines.extend(
@@ -284,7 +320,11 @@ async def send_active_tasks(target: Message | CallbackQuery, service: TaskServic
                 f"   ⏳ {minutes_label(task.estimated_minutes)} | 📅 {human_dt(task.deadline_at)}",
             ]
         )
-    await safe_edit_or_answer(target, "\n".join(lines), reply_markup=task_list_actions_kb(tasks))
+    if isinstance(target, CallbackQuery):
+        return await _show_callback_screen(target, service, user, "\n".join(lines), reply_markup=task_list_actions_kb(tasks))
+    else:
+        await safe_edit_or_answer(target, "\n".join(lines), reply_markup=task_list_actions_kb(tasks))
+    return True
 
 
 async def ask_complete_comment(target: Message | CallbackQuery, service: TaskService, user, task_id: int) -> None:
@@ -320,7 +360,7 @@ async def task_flow_text(message: Message) -> None:
                 return
             payload["title"] = text
             service.set_state(user, "create_category", payload)
-            await message.answer("🧩 Выбери категорию:", reply_markup=category_kb())
+            await render_window(message, service, user, "🧩 Выбери категорию:", reply_markup=category_kb())
         elif state_name == CREATE_DURATION_MANUAL:
             minutes = parse_minutes(text)
             if not minutes:
@@ -328,12 +368,15 @@ async def task_flow_text(message: Message) -> None:
                 return
             payload["estimated_minutes"] = minutes
             service.set_state(user, "create_deadline", payload)
-            await message.answer("📅 Выбери дедлайн:", reply_markup=deadline_date_kb("create"))
+            await render_window(message, service, user, "📅 Выбери дедлайн:", reply_markup=deadline_date_kb("create"))
         elif state_name == COMPLETE_COMMENT:
             task = service.get_task_for_user(user, int(payload["task_id"]))
             if task:
                 service.complete_task(task, text or "Без комментария")
-                await message.answer(
+                await render_window(
+                    message,
+                    service,
+                    user,
                     "<b>✅ Задача выполнена</b>\n\n"
                     f"📌 {h(task.title)}\n"
                     f"📝 Комментарий: {h(text or 'Без комментария')}\n\n"
@@ -344,7 +387,10 @@ async def task_flow_text(message: Message) -> None:
         elif state_name == POSTPONE_REASON:
             payload["reason"] = text or "Без причины"
             service.set_state(user, "postpone_deadline", payload)
-            await message.answer(
+            await render_window(
+                message,
+                service,
+                user,
                 "Причина сохранена.\n\n"
                 "Но перенос без действия ничего не решает. Поставь новый срок и закрой задачу, иначе она так и останется хвостом.",
                 reply_markup=deadline_date_kb("postpone"),
