@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, Message
 
-
 IGNORED_TELEGRAM_ERRORS = (
     "message is not modified",
     "message to edit not found",
@@ -13,6 +12,7 @@ IGNORED_TELEGRAM_ERRORS = (
     "query is too old",
     "message identifier is not specified",
     "message to delete not found",
+    "message can't be deleted",
 )
 
 
@@ -134,7 +134,6 @@ async def render_window(
 
     if force_new and user.active_menu_chat_id and user.active_menu_message_id:
         await _disable_markup(bot, user.active_menu_chat_id, user.active_menu_message_id)
-        await _delete_message(bot, user.active_menu_chat_id, user.active_menu_message_id)
         service.clear_active_menu(user)
 
     active_chat_id = user.active_menu_chat_id

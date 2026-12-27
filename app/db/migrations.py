@@ -1,6 +1,7 @@
 from sqlalchemy import inspect, text
 
 from app.db.database import engine, init_db
+from app.db.models import Task
 
 
 def ensure_user_window_columns() -> None:
@@ -11,6 +12,7 @@ def ensure_user_window_columns() -> None:
         "active_menu_message_id": "INTEGER",
         "active_window_version": "INTEGER DEFAULT 0",
         "temporary_media_message_id": "INTEGER",
+        "hourly_prompts": "BOOLEAN NOT NULL DEFAULT FALSE",
     }
     with engine.begin() as connection:
         for column, column_type in wanted.items():
@@ -21,3 +23,6 @@ def ensure_user_window_columns() -> None:
 def run_migrations() -> None:
     init_db()
     ensure_user_window_columns()
+    for index in Task.__table__.indexes:
+        if index.name.startswith("ix_tasks_owner_"):
+            index.create(engine, checkfirst=True)

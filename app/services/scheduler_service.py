@@ -1,71 +1,55 @@
 from __future__ import annotations
 
+import logging
+
 from aiogram import Bot
-from sqlalchemy import select
+from aiogram.exceptions import TelegramAPIError
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
-from app.db.models import PlanCheckLog, User
-from app.keyboards.task_keyboards import hourly_check_kb
+from app.db.models import PlanCheckLog, User, UserState
 from app.services.reminder_service import check_due_reminders, check_overdue_tasks
-from app.services.task_service import TaskService
 from app.utils.datetime_utils import now_local
-from app.utils.telegram import render_window_to_user
+
+logger = logging.getLogger(__name__)
 
 
-async def run_interaction_checks(session: Session, bot: Bot, telegram_id: int) -> dict[str, int]:
-    checked_reminders, sent_reminders = await check_due_reminders(session, bot, telegram_id)
-    checked_overdue, overdue_tasks = await check_overdue_tasks(session, bot, telegram_id)
+async def run_reminders(session: Session, bot: Bot) -> dict[str, int]:
+    checked_reminders, sent = await check_due_reminders(session, bot)
+    checked_deadlines, overdue = await check_overdue_tasks(session, bot)
     return {
-        "checked_tasks": checked_reminders + checked_overdue,
-        "sent_reminders": sent_reminders,
+        "checked_tasks": checked_reminders + checked_deadlines,
+        "sent_reminders": sent,
         "sent_plan_checks": 0,
-        "overdue_tasks": overdue_tasks,
+        "overdue_tasks": overdue,
     }
 
 
 async def run_hourly_check(session: Session, bot: Bot) -> dict[str, int]:
-    checked_reminders, sent_reminders = await check_due_reminders(session, bot)
-    checked_overdue, overdue_tasks = await check_overdue_tasks(session, bot)
-    sent_plan_checks = 0
+    result = await run_reminders(session, bot)
     now = now_local()
-
     if not 8 <= now.hour <= 22:
-        return {
-            "checked_tasks": checked_reminders + checked_overdue,
-            "sent_reminders": sent_reminders,
-            "sent_plan_checks": 0,
-            "overdue_tasks": overdue_tasks,
-        }
+        return result
 
     hour_key = now.strftime("%Y-%m-%d %H")
-    task_service = TaskService(session)
-    for user in session.scalars(select(User)).all():
-        exists = session.scalar(
-            select(PlanCheckLog).where(
-                PlanCheckLog.user_id == user.id,
-                PlanCheckLog.check_type == hour_key,
-            )
+    users = session.execute(
+        select(User.id, User.telegram_id)
+        .where(
+            User.hourly_prompts.is_(True),
+            ~exists().where(PlanCheckLog.user_id == User.id, PlanCheckLog.check_type == hour_key),
+            ~exists().where(UserState.user_id == User.id, UserState.state != "idle"),
         )
-        if exists:
+        .order_by(User.id)
+        .limit(100)
+    ).all()
+    session.commit()
+    for user_id, telegram_id in users:
+        try:
+            await bot.send_message(telegram_id, "Есть новые планы? Напиши задачу или используй /add.")
+        except (TelegramAPIError, OSError) as exc:
+            logger.warning("Hourly prompt unavailable (%s)", type(exc).__name__)
             continue
-        state = task_service.get_state(user)
-        if state and state[0] not in {None, "idle"}:
-            await bot.send_message(user.telegram_id, "🕐 Есть новые планы? Закончи текущий ввод, потом добавь их через /add.")
-        else:
-            await render_window_to_user(
-                bot,
-                task_service,
-                user,
-                "<b>🕐 Проверка планов</b>\n\nЕсть новые планы, которые нужно зафиксировать?",
-                reply_markup=hourly_check_kb(),
-            )
-        session.add(PlanCheckLog(user_id=user.id, check_type=hour_key))
+        session.add(PlanCheckLog(user_id=user_id, check_type=hour_key))
         session.commit()
-        sent_plan_checks += 1
-
-    return {
-        "checked_tasks": checked_reminders + checked_overdue,
-        "sent_reminders": sent_reminders,
-        "sent_plan_checks": sent_plan_checks,
-        "overdue_tasks": overdue_tasks,
-    }
+        result["sent_plan_checks"] += 1
+    return result

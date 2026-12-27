@@ -1,242 +1,155 @@
-from __future__ import annotations
-
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.types import CallbackQuery
 
-from app.keyboards.calendar import calendar_kb
-from app.keyboards.main_menu import main_menu_kb
-from app.keyboards.task_keyboards import cancel_confirm_kb, deadline_time_kb, reminder_kb
-from app.services.task_service import TaskService
-from app.states import COMPLETE_COMMENT, POSTPONE_REASON
-from app.utils.datetime_utils import combine_deadline, format_dt, now_local, reminder_time
-from app.utils.formatting import h
-from app.utils.telegram import render_window, safe_edit_or_answer
-
+from app.db.models import Task, TaskStatus, User
+from app.handlers.tasks import show_dates
+from app.keyboards.main_menu import button, home_row, keyboard
+from app.keyboards.task_keyboards import cancel_confirm_kb, task_actions_kb
+from app.services.task_service import OPEN, TaskService
+from app.states import COMPLETE_COMMENT
+from app.utils.constants import CATEGORIES, PRIORITIES
+from app.utils.datetime_utils import format_dt, now_local, to_local
+from app.utils.formatting import h, minutes_label, notice_body
+from app.utils.telegram import render_window, render_window_to_user
 
 router = Router()
 
 
-async def _show_callback_screen(callback: CallbackQuery, service: TaskService, user, text: str, reply_markup=None) -> bool:
-    from app.handlers.start import MAIN_TEXT
+def task_card(task: Task, back: str):
+    due = to_local(task.deadline_at)
+    status = {
+        TaskStatus.completed: "Выполнено",
+        TaskStatus.cancelled: "Отменено",
+        TaskStatus.missed: "Просрочено",
+    }.get(task.status, "Просрочено" if due and due <= now_local() else "В работе")
+    lines = [
+        f"<b>№{task.id} · {status}</b>",
+        "",
+        h(task.title),
+        "",
+        f"Срок · {format_dt(due)}",
+        f"Приоритет · {PRIORITIES[task.priority.value]}",
+        f"Категория · {CATEGORIES.get(task.category, 'Другое')}",
+    ]
+    if task.status in OPEN:
+        lines.append(f"Напоминание · {format_dt(task.reminder_at)}")
+        markup = task_actions_kb(task.id, back, scheduled=bool(due))
+    else:
+        if task.completed_at:
+            lines.append(f"Выполнено · {format_dt(task.completed_at)}")
+        if task.completion_comment:
+            lines.append(f"Комментарий · {h(task.completion_comment[:800])}")
+        markup = keyboard([button("К списку", back)], home_row())
+    if task.estimated_minutes:
+        lines.append(f"Длительность · {minutes_label(task.estimated_minutes)}")
+    if task.postponed_count:
+        lines.append(f"Переносов · {task.postponed_count}")
+    return "\n".join(lines), markup
 
-    result = await render_window(
-        callback,
-        service,
-        user,
-        text,
-        reply_markup=reply_markup,
-        stale_text=MAIN_TEXT,
-        stale_reply_markup=main_menu_kb(),
+
+@router.callback_query(F.data.regexp(r"^open:[0-9]{1,10}:(all|today|late|later|inbox|history):[0-9]{1,7}$"))
+async def open_task(callback: CallbackQuery, planner: TaskService, owner: User) -> None:
+    _, raw_id, scope, page = callback.data.split(":")
+    task = planner.get_task_for_user(owner, int(raw_id))
+    if not task:
+        await callback.answer("Задача не найдена.", show_alert=True)
+        return
+    planner.clear_state(owner)
+    text, markup = task_card(task, f"list:{scope}:{page}")
+    await render_window(callback, planner, owner, text, markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.regexp(r"^notice:(open|finish):[0-9]{1,10}$"))
+async def from_notification(callback: CallbackQuery, planner: TaskService, owner: User) -> None:
+    # A reminder is a separate Telegram message. It must not invalidate the active draft.
+    _, action, raw_id = callback.data.split(":")
+    task = planner.get_task_for_user(owner, int(raw_id))
+    if not task or task.status not in OPEN:
+        await callback.answer("Задача уже закрыта или недоступна.", show_alert=True)
+        return
+    if action == "finish":
+        visible = (callback.message.text or "").partition("\n\n")[2]
+        if visible != notice_body(task.title, task.deadline_at):
+            await callback.answer("Задача изменилась. Открой её и проверь новый срок.", show_alert=True)
+            return
+        planner.complete_task(task)
+        await callback.answer("Задача выполнена.")
+        await callback.message.edit_text(f"✓ Выполнено · {h(task.title)}")
+        return
+    state = planner.get_state(owner)
+    planner.session.commit()
+    if state and state[0] != "idle":
+        await callback.answer("Заверши текущий ввод или выйди через /cancel.", show_alert=True)
+        return
+    text, markup = task_card(task, "list:all:0")
+    await render_window_to_user(callback.bot, planner, owner, text, markup)
+    await callback.answer("Задача открыта в меню.")
+
+
+@router.callback_query(
+    F.data.regexp(
+        r"^task:(finish|comment|edit|postpone|cancel|cancel_yes):[0-9]{1,10}"
+        r"(?::(?:all|today|late|later|inbox|history):[0-9]{1,7})?$"
     )
-    return not result.stale
-
-
-@router.callback_query(lambda c: c.data.startswith("task:done:"))
-async def done_callback(callback: CallbackQuery) -> None:
-    service = TaskService()
-    try:
-        user = service.ensure_user(callback.from_user)
-        task_id = int(callback.data.rsplit(":", 1)[1])
-        task = service.get_task_for_user(user, task_id)
-        if not task:
-            await callback.answer("Задача не найдена.", show_alert=True)
-            return
-        if task.status.value == "completed":
-            await callback.answer("Задача уже выполнена.", show_alert=True)
-            return
-        if not await _show_callback_screen(
-            callback,
-            service,
-            user,
-            "<b>📝 Напиши короткий комментарий по выполнению</b>\n\n"
-            "Что сделал и какой результат получил?",
-        ):
-            return
-        service.set_state(user, COMPLETE_COMMENT, {"task_id": task.id})
-        await callback.answer()
-    finally:
-        service.close()
-
-
-@router.callback_query(lambda c: c.data.startswith("task:postpone:"))
-async def postpone_callback(callback: CallbackQuery) -> None:
-    service = TaskService()
-    try:
-        user = service.ensure_user(callback.from_user)
-        task_id = int(callback.data.rsplit(":", 1)[1])
-        task = service.get_task_for_user(user, task_id)
-        if not task:
-            await callback.answer("Задача не найдена.", show_alert=True)
-            return
-        if task.status.value in {"completed", "cancelled"}:
-            await callback.answer("Эту задачу уже нельзя перенести.", show_alert=True)
-            return
-        if not await _show_callback_screen(callback, service, user, "⚠️ Почему задача не завершена?"):
-            return
-        service.set_state(user, POSTPONE_REASON, {"task_id": task.id})
-        await callback.answer()
-    finally:
-        service.close()
-
-
-@router.callback_query(lambda c: c.data.startswith("task:cancel:"))
-async def cancel_callback(callback: CallbackQuery) -> None:
-    service = TaskService()
-    try:
-        user = service.ensure_user(callback.from_user)
-        task_id = int(callback.data.rsplit(":", 1)[1])
-        task = service.get_task_for_user(user, task_id)
-        if not task:
-            await callback.answer("Задача не найдена.", show_alert=True)
-            return
-        if task.status.value == "cancelled":
-            await callback.answer("Задача уже отменена.", show_alert=True)
-            return
-        if await _show_callback_screen(callback, service, user, "Точно отменить задачу?", reply_markup=cancel_confirm_kb(task_id)):
-            await callback.answer()
-    finally:
-        service.close()
-
-
-@router.callback_query(lambda c: c.data.startswith("task:cancel_yes:"))
-async def cancel_confirmed(callback: CallbackQuery) -> None:
-    service = TaskService()
-    try:
-        user = service.ensure_user(callback.from_user)
-        task_id = int(callback.data.rsplit(":", 1)[1])
-        task = service.get_task_for_user(user, task_id)
-        if not task:
-            await callback.answer("Задача не найдена.", show_alert=True)
-            return
-        if task.status.value == "cancelled":
-            await callback.answer("Задача уже отменена.", show_alert=True)
-            return
-        if not await _show_callback_screen(callback, service, user, "Отменяю задачу..."):
-            return
-        service.cancel_task(task)
+)
+async def task_action(callback: CallbackQuery, planner: TaskService, owner: User) -> None:
+    _, action, raw_id, *context = callback.data.split(":", 3)
+    back = context[0] if context else "all:0"
+    task = planner.get_task_for_user(owner, int(raw_id))
+    if not task or task.status not in OPEN:
+        await callback.answer("Задача уже закрыта или недоступна.", show_alert=True)
+        return
+    payload = {"task_id": task.id, "title": task.title, "back": f"list:{back}"}
+    if action == "postpone":
+        await show_dates(callback, planner, owner, "postpone", payload)
+    elif action in {"edit", "comment"}:
+        rename = action == "edit"
+        planner.set_state(owner, "rename" if rename else COMPLETE_COMMENT, payload)
+        prompt = (
+            "Напиши новое название."
+            if rename
+            else "Что удалось сделать? Отправь комментарий, чтобы завершить задачу."
+        )
         await render_window(
             callback,
-            service,
-            user,
-            "<b>❌ Задача отменена</b>\n\n"
-            "Если задача больше не нужна — нормально. Если ты просто избегаешь её, лучше перенеси и закрой позже.",
-            reply_markup=main_menu_kb(),
+            planner,
+            owner,
+            f"<b>{h(task.title)}</b>\n\n{prompt}",
+            keyboard([button("К задаче", f"open:{task.id}:{back}")]),
         )
-        await callback.answer()
-    finally:
-        service.close()
-
-
-@router.callback_query(lambda c: c.data.startswith("task:edit:"))
-async def edit_not_ready(callback: CallbackQuery) -> None:
-    await callback.answer("Редактирование будет добавлено позже.", show_alert=True)
-
-
-@router.callback_query(lambda c: c.data.startswith("postpone:deadline:"))
-async def postpone_deadline(callback: CallbackQuery) -> None:
-    service = TaskService()
-    try:
-        user = service.ensure_user(callback.from_user)
-        state = service.get_state(user)
-        payload = state[1] if state else {}
-        kind = callback.data.rsplit(":", 1)[1]
-        if kind == "calendar":
-            if not await _show_callback_screen(callback, service, user, "📅 Выбери дату:", reply_markup=calendar_kb(prefix="postpone")):
+    elif action == "cancel":
+        planner.set_state(owner, "confirm_cancel", payload)
+        await render_window(
+            callback,
+            planner,
+            owner,
+            f"Отменить задачу «{h(task.title)}»? Она останется в истории.",
+            cancel_confirm_kb(task.id, back),
+        )
+    else:
+        if action == "cancel_yes":
+            state, draft = planner.get_state(owner) or ("", {})
+            if state != "confirm_cancel" or draft.get("task_id") != task.id:
+                await callback.answer("Сначала выбери задачу для отмены.", show_alert=True)
                 return
+            planner.cancel_task(task)
+            back = draft.get("back", "list:all:0").removeprefix("list:")
+            heading = "Задача отменена"
         else:
-            from app.utils.datetime_utils import relative_deadline
-
-            selected = relative_deadline(kind).isoformat()
-            if not await _show_callback_screen(callback, service, user, "⏰ Выбери время:", reply_markup=deadline_time_kb(selected, "postpone")):
-                return
-            service.set_state(user, "postpone_time", {**payload, "deadline_date": selected})
-        await callback.answer()
-    finally:
-        service.close()
-
-
-@router.callback_query(lambda c: c.data.startswith("postpone:cal:"))
-async def postpone_calendar(callback: CallbackQuery) -> None:
-    service = TaskService()
-    try:
-        user = service.ensure_user(callback.from_user)
-        _, _, year, month = callback.data.split(":", 3)
-        if await _show_callback_screen(callback, service, user, "📅 Выбери дату:", reply_markup=calendar_kb(int(year), int(month), "postpone")):
-            await callback.answer()
-    finally:
-        service.close()
-
-
-@router.callback_query(lambda c: c.data.startswith("postpone:day:"))
-async def postpone_day(callback: CallbackQuery) -> None:
-    service = TaskService()
-    try:
-        user = service.ensure_user(callback.from_user)
-        state = service.get_state(user)
-        payload = state[1] if state else {}
-        selected = callback.data.rsplit(":", 1)[1]
-        if not await _show_callback_screen(callback, service, user, "⏰ Выбери время:", reply_markup=deadline_time_kb(selected, "postpone")):
-            return
-        service.set_state(user, "postpone_time", {**payload, "deadline_date": selected})
-        await callback.answer()
-    finally:
-        service.close()
-
-
-@router.callback_query(lambda c: c.data.startswith("postpone:time:"))
-async def postpone_time(callback: CallbackQuery) -> None:
-    service = TaskService()
-    try:
-        user = service.ensure_user(callback.from_user)
-        state = service.get_state(user)
-        payload = state[1] if state else {}
-        _, _, raw_date, raw_time = callback.data.split(":", 3)
-        deadline_at = combine_deadline(raw_date, raw_time)
-        if not await _show_callback_screen(callback, service, user, "🔔 Когда напомнить?", reply_markup=reminder_kb("postpone")):
-            return
-        service.set_state(user, "postpone_reminder", {**payload, "deadline_at": deadline_at})
-        await callback.answer()
-    finally:
-        service.close()
-
-
-@router.callback_query(lambda c: c.data.startswith("postpone:reminder:"))
-async def postpone_reminder(callback: CallbackQuery) -> None:
-    service = TaskService()
-    try:
-        user = service.ensure_user(callback.from_user)
-        state = service.get_state(user)
-        payload = state[1] if state else {}
-        task_id = payload.get("task_id")
-        task = service.get_task_for_user(user, int(task_id)) if task_id else None
-        if not task:
-            await callback.answer("Задача не найдена.", show_alert=True)
-            return
-        option = callback.data.rsplit(":", 1)[1]
-        deadline_at = payload.get("deadline_at")
-        reminder_at = reminder_time(deadline_at, option)
-        if reminder_at and reminder_at <= now_local():
-            await callback.answer("Это напоминание уже в прошлом. Выбери другой вариант.", show_alert=True)
-            return
-        if not await _show_callback_screen(callback, service, user, "Переношу задачу..."):
-            return
-        service.postpone_task(task, payload.get("reason", "Без причины"), deadline_at, reminder_at)
-        service.clear_state(user)
+            planner.complete_task(task)
+            heading = "✓ Выполнено"
+        planner.clear_state(owner)
         await render_window(
             callback,
-            service,
-            user,
-            "<b>🔁 Задача перенесена</b>\n\n"
-            f"📌 {h(task.title)}\n"
-            f"📝 Причина: {h(payload.get('reason', 'Без причины'))}\n"
-            f"📅 Новый дедлайн: {format_dt(deadline_at)}",
-            reply_markup=main_menu_kb(),
+            planner,
+            owner,
+            f"<b>{heading}</b>\n\n{h(task.title)}",
+            keyboard([button("К списку", f"list:{back}")], home_row()),
         )
-        await callback.answer()
-    finally:
-        service.close()
+    await callback.answer()
 
 
-@router.callback_query(lambda c: c.data == "ignore")
+@router.callback_query(F.data == "ignore")
 async def ignore(callback: CallbackQuery) -> None:
     await callback.answer()

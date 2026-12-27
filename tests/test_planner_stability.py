@@ -6,8 +6,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.db.models import Base, ReminderLog, Task, TaskPriority, TaskStatus, User
 from app.services.chart_service import generate_chart
@@ -117,8 +117,11 @@ class PlannerStabilityTests(unittest.TestCase):
 
     def test_hourly_check_window_and_duplicate_protection(self):
         session = self.Session()
-        self.user(session)
+        user = self.user(session)
         bot = FakeBot()
+        self.assertEqual(asyncio.run(run_hourly_check(session, bot))["sent_plan_checks"], 0)
+        user.hourly_prompts = True
+        session.commit()
         first = asyncio.run(run_hourly_check(session, bot))
         second = asyncio.run(run_hourly_check(session, bot))
         if 8 <= now_local().hour <= 22:

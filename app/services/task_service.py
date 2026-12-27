@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from aiogram.types import User as TelegramUser
-from sqlalchemy import delete, select
+from sqlalchemy import and_, case, func, insert, select, update
 from sqlalchemy.orm import Session
 
 from app.db.database import get_session
-from app.db.models import PlanCheckLog, ReminderLog, Task, TaskHistory, TaskPriority, TaskStatus, User, UserState
-from app.utils.datetime_utils import now_local
+from app.db.models import Task, TaskHistory, TaskPriority, TaskStatus, User, UserState
+from app.services.report_service import overdue_filter
+from app.utils.datetime_utils import now_local, to_local
+
+OPEN = (TaskStatus.active, TaskStatus.missed)
+PAGE_SIZE = 5
 
 
 class TaskService:
@@ -33,11 +37,7 @@ class TaskService:
         user = User(telegram_id=tg_user.id, username=tg_user.username, first_name=tg_user.first_name)
         self.session.add(user)
         self.session.commit()
-        self.session.refresh(user)
         return user
-
-    def all_users(self) -> list[User]:
-        return list(self.session.scalars(select(User)).all())
 
     def create_task(self, user: User, data: dict[str, Any]) -> Task:
         task = Task(
@@ -52,94 +52,104 @@ class TaskService:
             reminder_at=data.get("reminder_at"),
         )
         self.session.add(task)
-        self.session.commit()
-        self.session.refresh(task)
+        self.session.flush()
         self.add_history(task.id, "created", new_value=task.title)
         return task
 
-    def active_tasks(self, user: User) -> list[Task]:
-        stmt = (
-            select(Task)
-            .where(Task.user_id == user.id, Task.status == TaskStatus.active)
-            .order_by(Task.priority.desc(), Task.deadline_at.is_(None), Task.deadline_at)
-        )
-        return list(self.session.scalars(stmt).all())
+    def agenda_counts(self, user: User) -> tuple[int, int, int]:
+        now = now_local()
+        tomorrow = now.replace(hour=0, minute=0, second=0) + timedelta(days=1)
+        total, today, late = self.session.execute(
+            select(
+                func.count(),
+                func.count().filter(
+                    Task.status == TaskStatus.active, Task.deadline_at > now, Task.deadline_at < tomorrow
+                ),
+                func.count().filter(overdue_filter(now)),
+            ).where(Task.user_id == user.id, Task.status.in_(OPEN))
+        ).one()
+        self.session.commit()
+        return total, today, late
 
-    def upcoming_tasks(self, user: User) -> list[Task]:
-        stmt = (
-            select(Task)
-            .where(Task.user_id == user.id, Task.status == TaskStatus.active, Task.deadline_at.is_not(None))
-            .order_by(Task.deadline_at)
-            .limit(10)
-        )
-        return list(self.session.scalars(stmt).all())
+    def task_page(self, user: User, scope: str, page: int) -> tuple[list[Task], bool]:
+        now = now_local()
+        tomorrow = now.replace(hour=0, minute=0, second=0) + timedelta(days=1)
+        filters = {
+            "all": Task.status.in_(OPEN),
+            "today": and_(
+                Task.status == TaskStatus.active, Task.deadline_at > now, Task.deadline_at < tomorrow
+            ),
+            "late": overdue_filter(now),
+            "later": and_(Task.status == TaskStatus.active, Task.deadline_at >= tomorrow),
+            "inbox": and_(Task.status == TaskStatus.active, Task.deadline_at.is_(None)),
+            "history": Task.status.in_([TaskStatus.completed, TaskStatus.cancelled]),
+        }
+        stmt = select(Task).where(Task.user_id == user.id, filters[scope])
+        if scope == "history":
+            stmt = stmt.order_by(Task.updated_at.desc(), Task.id.desc())
+        else:
+            priority = case({p: i for i, p in enumerate(TaskPriority)}, value=Task.priority)
+            stmt = stmt.order_by(
+                Task.deadline_at.is_(None), Task.deadline_at, priority.desc(), Task.id.desc()
+            )
+        tasks = list(self.session.scalars(stmt.offset(page * PAGE_SIZE).limit(PAGE_SIZE + 1)))
+        self.session.commit()
+        return tasks[:PAGE_SIZE], len(tasks) > PAGE_SIZE
 
     def get_task_for_user(self, user: User, task_id: int) -> Task | None:
         return self.session.scalar(select(Task).where(Task.id == task_id, Task.user_id == user.id))
 
-    def complete_task(self, task: Task, comment: str) -> Task:
-        if task.status == TaskStatus.completed:
+    def rename_task(self, task: Task, title: str) -> None:
+        if task.status not in OPEN or title == task.title:
+            return
+        old = task.title
+        task.title = title
+        self.add_history(task.id, "renamed", old_value=old, new_value=title)
+
+    def complete_task(self, task: Task, comment: str | None = None) -> Task:
+        if task.status not in OPEN:
             return task
         task.status = TaskStatus.completed
         task.completed_at = now_local()
         task.completion_comment = comment
         self.add_history(task.id, "completed", comment=comment, commit=False)
         self.session.commit()
-        self.session.refresh(task)
         return task
 
-    def mark_missed(self, task: Task) -> Task:
-        old = task.status.value
-        task.status = TaskStatus.missed
-        self.add_history(task.id, "missed", old_value=old, new_value="missed", commit=False)
-        self.session.commit()
-        self.session.refresh(task)
-        return task
-
-    def postpone_task(self, task: Task, reason: str, deadline_at: datetime | None, reminder_at: datetime | None) -> Task:
-        if task.status == TaskStatus.cancelled:
+    def postpone_task(
+        self, task: Task, reason: str, deadline_at: datetime | None, reminder_at: datetime | None
+    ) -> Task:
+        if task.status not in OPEN:
             return task
-        old_deadline = str(task.deadline_at)
+        old = to_local(task.deadline_at)
+        event = "scheduled" if old is None else "postponed"
+        if old == to_local(deadline_at):
+            event = "reminder_changed"
         task.status = TaskStatus.active
-        task.fail_reason = reason
+        if event == "postponed":
+            task.fail_reason = reason
+            task.postponed_count += 1
         task.deadline_at = deadline_at
         task.reminder_at = reminder_at
-        task.postponed_count += 1
         self.add_history(
             task.id,
-            "postponed",
-            old_value=old_deadline,
+            event,
+            old_value=str(old) if old else None,
             new_value=str(deadline_at),
             comment=reason,
             commit=False,
         )
         self.session.commit()
-        self.session.refresh(task)
         return task
 
     def cancel_task(self, task: Task) -> Task:
-        if task.status == TaskStatus.cancelled:
+        if task.status not in OPEN:
             return task
         old = task.status.value
         task.status = TaskStatus.cancelled
         self.add_history(task.id, "cancelled", old_value=old, new_value="cancelled", commit=False)
         self.session.commit()
-        self.session.refresh(task)
         return task
-
-    def remember_hourly_response(self, user: User, response: str) -> None:
-        hour_key = now_local().strftime("%Y-%m-%d %H")
-        row = self.session.scalar(
-            select(PlanCheckLog).where(
-                PlanCheckLog.user_id == user.id,
-                PlanCheckLog.check_type == hour_key,
-            )
-        )
-        if not row:
-            row = PlanCheckLog(user_id=user.id, check_type=hour_key)
-            self.session.add(row)
-        row.response = response
-        self.session.commit()
 
     def remember_active_menu(self, user: User, chat_id: int | None, message_id: int | None) -> None:
         if chat_id is None or message_id is None:
@@ -203,35 +213,20 @@ class TaskService:
         row.payload = json.dumps(payload or {}, ensure_ascii=False, default=str)
         self.session.commit()
 
-    def clear_state(self, user: User) -> None:
+    def clear_state(self, user: User, *, commit: bool = True) -> None:
         row = self.session.get(UserState, user.id)
         if row:
             payload = self._decode_payload(row.payload)
             active_payload = {
-                key: payload[key]
-                for key in ("active_chat_id", "active_message_id")
-                if key in payload
+                key: payload[key] for key in ("active_chat_id", "active_message_id") if key in payload
             }
             if active_payload:
                 row.state = "idle"
                 row.payload = json.dumps(active_payload, ensure_ascii=False)
             else:
                 self.session.delete(row)
+        if commit:
             self.session.commit()
-
-    def remember_active_message(self, user: User, chat_id: int | None, message_id: int | None) -> None:
-        self.remember_active_menu(user, chat_id, message_id)
-        if chat_id is None or message_id is None:
-            return
-        row = self.session.get(UserState, user.id)
-        if not row:
-            row = UserState(user_id=user.id, state="idle", payload="{}")
-            self.session.add(row)
-        payload = self._decode_payload(row.payload)
-        payload["active_chat_id"] = chat_id
-        payload["active_message_id"] = message_id
-        row.payload = json.dumps(payload, ensure_ascii=False, default=str)
-        self.session.commit()
 
     @staticmethod
     def _decode_payload(raw: str) -> dict[str, Any]:
@@ -241,25 +236,17 @@ class TaskService:
             payload = {}
         return payload if isinstance(payload, dict) else {}
 
-    def clear_user_tasks(self, user: User) -> int:
-        tasks = list(self.session.scalars(select(Task).where(Task.user_id == user.id)).all())
-        count = len(tasks)
-        task_ids = [task.id for task in tasks]
-        if task_ids:
-            self.session.execute(delete(TaskHistory).where(TaskHistory.task_id.in_(task_ids)))
-            self.session.execute(delete(ReminderLog).where(ReminderLog.task_id.in_(task_ids)))
-        for task in tasks:
-            self.session.delete(task)
+    def archive_open(self, user: User, last_id: int) -> int:
+        ids = self.session.scalars(
+            update(Task)
+            .where(Task.user_id == user.id, Task.status.in_(OPEN), Task.id <= last_id)
+            .values(status=TaskStatus.cancelled)
+            .returning(Task.id)
+        ).all()
+        if ids:
+            self.session.execute(
+                insert(TaskHistory),
+                [{"task_id": task_id, "event_type": "cancelled", "comment": "/clear"} for task_id in ids],
+            )
         self.session.commit()
-        return count
-
-
-def with_service(func):
-    async def wrapper(*args, **kwargs):
-        service = TaskService()
-        try:
-            return await func(*args, service=service, **kwargs)
-        finally:
-            service.close()
-
-    return wrapper
+        return len(ids)

@@ -5,6 +5,7 @@ from datetime import date
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from app.keyboards.main_menu import button, home_row
 from app.utils.datetime_utils import today_local
 
 
@@ -29,12 +30,13 @@ def calendar_kb(year: int | None = None, month: int | None = None, prefix: str =
         row = []
         for day in week:
             if day.month != month:
-                row.append(InlineKeyboardButton(text=" ", callback_data="ignore"))
+                row.append(InlineKeyboardButton(text="·", callback_data="ignore"))
             elif day < current:
                 row.append(InlineKeyboardButton(text=f"({day.day})", callback_data="ignore"))
             else:
                 row.append(InlineKeyboardButton(text=str(day.day), callback_data=f"{prefix}:day:{day.isoformat()}"))
         rows.append(row)
+    rows.append([button("К выбору срока", f"{prefix}:back"), *home_row()])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

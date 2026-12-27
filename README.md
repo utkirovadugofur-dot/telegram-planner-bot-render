@@ -1,164 +1,50 @@
-# Telegram Planner Bot Render
+# DayPlan V4
 
-Serious Russian-language personal discipline planner bot for Telegram. The app runs on Render Web Service with FastAPI, aiogram 3.x, webhook mode, SQLAlchemy storage, reminders, reports, and PNG charts.
+Персональный планировщик в Telegram. Ветка `dayplan-v4` создана от `planner-v3-restore@e0cf9ff`. Это версия для отдельного стенда. Сама публикация ветки не включает доставку сообщений.
 
-Repository: `telegram-planner-bot-render`
+- [Сравнение трёх веток и аудит](docs/code-review-2026-12-27.md)
+- [Интерфейс и причины неудобства](docs/interface-review.md)
+- [Проект V4, проверка данных, выпуск и откат](docs/dayplan-v4.md)
+- [Репетиция импорта JSON из main](docs/import-main.md)
 
-## Features
+Напиши в личный чат «Отправить расчёт», выбери «Сохранить без срока» или задай дату, время и напоминание. Команды `/start`, `/add`, `/list`, `/done 12`, `/report`, `/help`, `/cancel`. Команда `/clear` требует подтверждения и отменяет открытые задачи с сохранением истории.
 
-- One-window style main menu with inline buttons
-- Guided plan creation flow
-- Category, priority, duration, deadline, time, and reminder selection
-- Active task list with task actions
-- Completion flow with comment
-- Postpone flow with reason and new deadline
-- Cancel flow with confirmation
-- Due reminder checks
-- Overdue task checks
-- Hourly planning check via protected cron endpoint
-- Text reports for today, week, and month
-- PNG charts generated with matplotlib
-- PostgreSQL via `DATABASE_URL`
-- SQLite fallback for local development
-- Render-compatible webhook deployment
+## Локальные тесты
 
-## Commands
+Используй Python 3.12 и отдельное виртуальное окружение. Тесты используют SQLite и имитацию Telegram. Они не требуют токена и подключения к серверу. Не запускай тесты с рабочими переменными среды.
 
-```text
-/start  - главное меню
-/help   - помощь
-/add    - создать план
-/list   - активные задачи
-/done   - отметить задачу выполненной
-/report - отчёт
-/clear  - очистить задачи
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+$env:PYTHON_DOTENV_DISABLED = "1"
+$env:DATABASE_URL = "sqlite:///:memory:"
+$env:TIMEZONE = "Asia/Tashkent"
+.\.venv\Scripts\python -m unittest discover -s tests -v
 ```
 
-Most user actions are available through buttons.
+## Стенд
 
-## Environment Variables
+В отдельном окружении используй своего тестового бота, новый адрес и отдельную базу. Для Render указан отдельный сервис `dayplan-v4-test`. Для проверки миграции на реальном снимке оставь Telegram и планировщик отключёнными. Не подставляй в стенд токен рабочего бота.
 
-| Name | Required | Description |
-| --- | --- | --- |
-| `BOT_TOKEN` | yes | Telegram bot token from BotFather |
-| `WEBHOOK_BASE_URL` | yes | Render public URL, for example `https://telegram-planner-bot-render.onrender.com` |
-| `WEBHOOK_SECRET` | yes | Random secret for Telegram webhook and cron endpoint |
-| `DATABASE_URL` | production | PostgreSQL URL. If missing, app uses `sqlite:///./data/dev.db` |
+| Переменная | Назначение |
+|---|---|
+| `BOT_TOKEN` | Токен тестового бота |
+| `WEBHOOK_SECRET` | Секрет для входящих обновлений Telegram |
+| `CRON_SECRET` | Независимый секрет для заголовка `X-Cron-Secret` |
+| `WEBHOOK_BASE_URL` | Публичный HTTPS-адрес стенда без `/webhook` |
+| `REGISTER_WEBHOOK` | По умолчанию `0`. Укажи `1` для регистрации проверенного тестового адреса при запуске. Входящая очередь сохраняется. |
+| `DATABASE_URL` | Отдельная постоянная PostgreSQL для Render. Локально без переменной создаётся `data/dev.db`. |
+| `TIMEZONE` | Общая зона приложения, по умолчанию `Asia/Tashkent` |
 
-Never commit real secrets. Do not put `.env` into Git.
+Во время запуска схема обновляется автоматически. Сначала прочитай [порядок сверки и отката](docs/dayplan-v4.md). Для тестового веб-процесса с настроенной средой используй `uvicorn app.main:app --host 0.0.0.0 --port 8000`. В Render порт берётся из `PORT`. Проверка `GET /health` проверяет доступность таблицы доставки, `GET /` показывает доступность приложения.
 
-## Database
+## Расписание
 
-The app uses SQLAlchemy.
+Настрой внешний планировщик на стенде. Все вызовы ниже требуют HTTPS и заголовка `X-Cron-Secret` из секретного хранилища. Ключей в URL нет. Старый GET с query-параметром отключён.
 
-- Production: PostgreSQL through `DATABASE_URL`
-- Local development fallback: SQLite at `data/dev.db`
+| Частота | Запрос | Действие |
+|---|---|---|
+| Каждую минуту | `POST /cron/reminders` | Предварительные уведомления, сроки и повторы |
+| Ежечасно вместо соответствующего минутного запроса | `POST /cron/hourly-check` | Те же проверки и опросы для тех, кто их включил |
 
-Render Free local filesystem is not persistent. SQLite is only for local testing. Production usage requires PostgreSQL or another persistent external database.
-
-## Render Deployment
-
-Build Command:
-
-```bash
-pip install -r requirements.txt
-```
-
-Start Command:
-
-```bash
-uvicorn app.main:app --host 0.0.0.0 --port $PORT
-```
-
-Render automatically provides `PORT`.
-
-On startup the app creates database tables and sets Telegram webhook to:
-
-```text
-WEBHOOK_BASE_URL + "/webhook"
-```
-
-## Health Check
-
-```bash
-curl https://telegram-planner-bot-render.onrender.com/health
-```
-
-Expected response:
-
-```json
-{"status":"healthy"}
-```
-
-Root endpoint:
-
-```json
-{"status":"ok","service":"telegram-planner-bot"}
-```
-
-## Cron Endpoint
-
-Render Free can sleep, so the bot does not rely only on an infinite background loop. Configure an external cron service to call:
-
-```text
-GET /cron/hourly-check?secret=WEBHOOK_SECRET
-```
-
-Response:
-
-```json
-{
-  "status": "ok",
-  "checked_tasks": 0,
-  "sent_reminders": 0,
-  "sent_plan_checks": 0,
-  "overdue_tasks": 0
-}
-```
-
-The cron endpoint is protected by `WEBHOOK_SECRET`.
-
-## Local Development
-
-Create `.env` from `.env.example`:
-
-```bash
-BOT_TOKEN=your-token
-WEBHOOK_BASE_URL=https://your-public-url.example.com
-WEBHOOK_SECRET=random-secret
-DATABASE_URL=sqlite:///./data/dev.db
-```
-
-Install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-Run:
-
-```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
-
-For Telegram webhook testing locally, expose the server with HTTPS using Cloudflare Tunnel or ngrok and set `WEBHOOK_BASE_URL` to that public URL.
-
-## Testing Checklist
-
-- `/start` shows main menu
-- `/help` explains commands
-- `/add` starts full guided plan creation
-- `/list` shows active tasks
-- `/done 1` asks for completion comment
-- `/report` shows text report
-- Chart buttons send PNG charts when enough data exists
-- `/clear` clears user tasks
-- `/health` returns healthy JSON
-- `/cron/hourly-check?secret=...` returns cron summary
-
-## Notes
-
-- Webhook mode only. No polling.
-- No real tokens are stored in code.
-- Matplotlib charts are generated as temporary PNG files and removed after sending.
-- PostgreSQL is recommended for production.
+Успешный вызов возвращает `checked_tasks`, `sent_reminders`, `overdue_tasks` и `sent_plan_checks`. Контролируй ошибки, задержку и очередь. Если расписание не подключено, автоматических напоминаний не будет. HTTP-проверка здоровья не запускает рассылку.

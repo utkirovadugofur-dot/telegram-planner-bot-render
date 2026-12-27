@@ -1,27 +1,21 @@
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardMarkup
+
+from app.keyboards.main_menu import button, home_row, keyboard
 
 
 def report_menu_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="📊 Сегодня", callback_data="report:today"),
-                InlineKeyboardButton(text="📊 Неделя", callback_data="report:week"),
-                InlineKeyboardButton(text="📊 Месяц", callback_data="report:month"),
-            ],
-            [InlineKeyboardButton(text="📈 Диаграмма", callback_data="menu:charts")],
-            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="menu:home")],
-        ]
+    return keyboard(
+        [button("Сегодня", "report:today"), button("7 дней", "report:week"), button("Месяц", "report:month")],
+        [button("Диаграммы", "menu:charts")],
+        home_row(),
     )
 
 
 def chart_menu_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="📊 По статусам", callback_data="chart:status")],
-            [InlineKeyboardButton(text="🧩 По категориям", callback_data="chart:category")],
-            [InlineKeyboardButton(text="📅 За 7 дней", callback_data="chart:daily")],
-            [InlineKeyboardButton(text="🔥 По приоритетам", callback_data="chart:priority")],
-            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="menu:home")],
-        ]
+    return keyboard(
+        [button("Выполнено за 7 дней", "chart:daily")],
+        [button("По статусам", "chart:status")],
+        [button("По категориям", "chart:category")],
+        [button("По приоритетам", "chart:priority")],
+        [button("К отчёту", "menu:report"), *home_row()],
     )

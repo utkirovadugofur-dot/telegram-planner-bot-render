@@ -1,120 +1,149 @@
 from __future__ import annotations
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardMarkup
 
-from app.utils.constants import CATEGORIES, DURATIONS, PRIORITIES, REMINDERS, TIME_OPTIONS
+from app.db.models import Task, TaskStatus
+from app.keyboards.main_menu import button, home_row, keyboard
+from app.utils.constants import (
+    CATEGORIES,
+    DURATIONS,
+    PRIORITIES,
+    REMINDERS,
+    TIME_OPTIONS,
+)
+from app.utils.datetime_utils import now_local, to_local
+
+SCOPES = {
+    "all": "Открытые задачи",
+    "today": "До конца дня",
+    "late": "Просрочено",
+    "later": "С завтрашнего дня",
+    "inbox": "Без срока",
+    "history": "История",
+}
 
 
 def category_kb() -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(text=label, callback_data=f"create:category:{key}")] for key, label in CATEGORIES.items()]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    choices = [button(label, f"create:category:{key}") for key, label in CATEGORIES.items()]
+    return keyboard(*[choices[i : i + 2] for i in range(0, len(choices), 2)], home_row())
 
 
 def priority_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=label, callback_data=f"create:priority:{key}") for key, label in PRIORITIES.items()]
-        ]
-    )
+    choices = [button(label, f"create:priority:{key}") for key, label in PRIORITIES.items()]
+    return keyboard(choices[:2], choices[2:], home_row())
 
 
 def duration_kb() -> InlineKeyboardMarkup:
-    rows = []
-    row = []
-    for key, (label, _) in DURATIONS.items():
-        row.append(InlineKeyboardButton(text=label, callback_data=f"create:duration:{key}"))
-        if len(row) == 3:
-            rows.append(row)
-            row = []
-    if row:
-        rows.append(row)
-    rows.append([InlineKeyboardButton(text="Ввести вручную", callback_data="create:duration:manual")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    choices = [button(label, f"create:duration:{key}") for key, (label, _) in DURATIONS.items()]
+    return keyboard(
+        choices[:3],
+        choices[3:],
+        [button("Своё время", "create:duration:manual"), button("Пропустить", "create:duration:skip")],
+        home_row(),
+    )
 
 
 def deadline_date_kb(prefix: str = "create") -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="Сегодня", callback_data=f"{prefix}:deadline:today"),
-                InlineKeyboardButton(text="Завтра", callback_data=f"{prefix}:deadline:tomorrow"),
-            ],
-            [InlineKeyboardButton(text="На этой неделе", callback_data=f"{prefix}:deadline:week")],
-            [InlineKeyboardButton(text="Выбрать дату", callback_data=f"{prefix}:deadline:calendar")],
-        ]
-    )
+    rows = [
+        [button("Сегодня", f"{prefix}:deadline:today"), button("Завтра", f"{prefix}:deadline:tomorrow")],
+        [
+            button("Через неделю", f"{prefix}:deadline:week"),
+            button("Календарь", f"{prefix}:deadline:calendar"),
+        ],
+    ]
+    if prefix == "create":
+        rows.insert(0, [button("Сохранить без срока", "create:deadline:none")])
+        rows.append([button("Категория, приоритет и длительность", "create:details")])
+    else:
+        rows.append([button("Указать причину", "postpone:reason")])
+    return keyboard(*rows, home_row())
 
 
 def deadline_time_kb(selected_date: str, prefix: str = "create") -> InlineKeyboardMarkup:
-    rows = []
-    row = []
-    for value in TIME_OPTIONS:
-        row.append(InlineKeyboardButton(text=value, callback_data=f"{prefix}:time:{selected_date}:{value}"))
-        if len(row) == 4:
-            rows.append(row)
-            row = []
-    if row:
-        rows.append(row)
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def reminder_kb(prefix: str = "create") -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(text=label, callback_data=f"{prefix}:reminder:{key}")] for key, (label, _) in REMINDERS.items()]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def task_actions_kb(task_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="✅ Выполнено", callback_data=f"task:done:{task_id}"),
-                InlineKeyboardButton(text="🔁 Перенести", callback_data=f"task:postpone:{task_id}"),
-            ],
-            [
-                InlineKeyboardButton(text="✏️ Изменить", callback_data=f"task:edit:{task_id}"),
-                InlineKeyboardButton(text="❌ Отменить", callback_data=f"task:cancel:{task_id}"),
-            ],
-        ]
+    now = now_local()
+    choices = [
+        button(value, f"{prefix}:time:{selected_date}:{value}")
+        for value in [*TIME_OPTIONS, "23:59"]
+        if selected_date > now.date().isoformat() or value > now.strftime("%H:%M")
+    ]
+    return keyboard(
+        *[choices[i : i + 4] for i in range(0, len(choices), 4)],
+        [button("Другая дата", f"{prefix}:back")],
+        home_row(),
     )
 
 
-def task_list_actions_kb(tasks) -> InlineKeyboardMarkup:
+def reminder_kb(prefix: str = "create") -> InlineKeyboardMarkup:
+    choices = [button(label, f"{prefix}:reminder:{key}") for key, (label, _) in REMINDERS.items()]
+    return keyboard(
+        choices[:2],
+        choices[2:4],
+        [choices[4]],
+        [choices[5]],
+        [button("Другая дата", f"{prefix}:back")],
+        home_row(),
+    )
+
+
+def task_actions_kb(
+    task_id: int, back: str = "list:all:0", *, scheduled: bool = True
+) -> InlineKeyboardMarkup:
+    context = "" if back == "list:all:0" else ":" + back.removeprefix("list:")
+    return keyboard(
+        [
+            button("✓ Готово", f"task:finish:{task_id}{context}"),
+            button("Перенести" if scheduled else "Задать срок", f"task:postpone:{task_id}{context}"),
+        ],
+        [button("Завершить с комментарием", f"task:comment:{task_id}{context}")],
+        [
+            button("Переименовать", f"task:edit:{task_id}{context}"),
+            button("Отменить", f"task:cancel:{task_id}{context}"),
+        ],
+        [button("К списку", back), button("В меню", "menu:home")],
+    )
+
+
+def task_list_actions_kb(tasks: list[Task], scope: str, page: int, more: bool) -> InlineKeyboardMarkup:
     rows = []
-    for task in tasks[:10]:
-        rows.append(
-            [
-                InlineKeyboardButton(text=f"✅ {task.id}", callback_data=f"task:done:{task.id}"),
-                InlineKeyboardButton(text=f"🔁 {task.id}", callback_data=f"task:postpone:{task.id}"),
-                InlineKeyboardButton(text=f"❌ {task.id}", callback_data=f"task:cancel:{task.id}"),
-            ]
-        )
-    rows.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="menu:home")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    now = now_local()
+    for task in tasks:
+        due = to_local(task.deadline_at)
+        if scope == "history":
+            label = "Готово" if task.status == TaskStatus.completed else "Отменено"
+        elif task.status == TaskStatus.missed or (due and due <= now):
+            label = "Просрочено"
+        elif not due:
+            label = "Без срока"
+        else:
+            label = due.strftime("%H:%M" if due.date() == now.date() else "%d.%m %H:%M")
+        title = " ".join(task.title.split())
+        if len(title) > 31:
+            title = title[:30] + "…"
+        rows.append([button(f"{label} · {title}", f"open:{task.id}:{scope}:{page}")])
+    pager = []
+    if page:
+        pager.append(button("← Назад", f"list:{scope}:{page - 1}"))
+    if more:
+        pager.append(button("Дальше →", f"list:{scope}:{page + 1}"))
+    if pager:
+        rows.append(pager)
+    return keyboard(
+        *rows,
+        [button("Все", "list:all:0"), button("Сегодня", "list:today:0"), button("Позже", "list:later:0")],
+        [button("Просрочено", "list:late:0"), button("Без срока", "list:inbox:0")],
+        [button("＋ Добавить", "menu:create"), button("История", "list:history:0")],
+        home_row(),
+    )
 
 
-def cancel_confirm_kb(task_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="Да, отменить", callback_data=f"task:cancel_yes:{task_id}")],
-            [InlineKeyboardButton(text="Нет", callback_data="menu:active")],
-        ]
+def cancel_confirm_kb(task_id: int, back: str) -> InlineKeyboardMarkup:
+    return keyboard(
+        [button("Отменить задачу", f"task:cancel_yes:{task_id}")],
+        [button("Оставить задачу", f"open:{task_id}:{back}")],
     )
 
 
 def overdue_actions_kb(task_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="✅ Да, закончил", callback_data=f"task:done:{task_id}")],
-            [InlineKeyboardButton(text="❌ Нет, перенести", callback_data=f"task:postpone:{task_id}")],
-        ]
-    )
-
-
-def hourly_check_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="➕ Да, добавить план", callback_data="menu:create")],
-            [InlineKeyboardButton(text="✅ Нет, всё под контролем", callback_data="hourly:ok")],
-            [InlineKeyboardButton(text="📋 Показать задачи", callback_data="menu:active")],
-        ]
+    return keyboard(
+        [button("✓ Готово", f"notice:finish:{task_id}"), button("Открыть задачу", f"notice:open:{task_id}")]
     )

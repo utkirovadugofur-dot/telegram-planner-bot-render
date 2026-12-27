@@ -10,10 +10,10 @@ CATEGORIES = {
 }
 
 PRIORITIES = {
-    "low": "🟢 low",
-    "medium": "🟡 medium",
-    "high": "🔴 high",
-    "urgent": "🔥 urgent",
+    "low": "Низкий",
+    "medium": "Средний",
+    "high": "Высокий",
+    "urgent": "Срочный",
 }
 
 DURATIONS = {

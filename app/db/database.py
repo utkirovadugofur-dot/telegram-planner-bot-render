@@ -22,7 +22,7 @@ database_url = normalize_database_url(settings.database_url)
 if database_url.startswith("sqlite"):
     Path("data").mkdir(parents=True, exist_ok=True)
 
-engine = create_engine(database_url, pool_pre_ping=True)
+engine = create_engine(database_url, pool_pre_ping=True, hide_parameters=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
